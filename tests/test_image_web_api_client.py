@@ -84,6 +84,14 @@ def test_missing_key(web, monkeypatch, client):
         client.get_image_nanobanana("nano-banana-2-1", "a cat", "3:4")
 
 
+def test_missing_key_uploads_nothing(web, monkeypatch, client, tmp_path):
+    monkeypatch.setattr(web_api.keyring, "get_password",
+                        lambda service, user: {web_api.POSTIMAGES_KEYRING_SERVICE: "post-key"}.get(service))
+    with pytest.raises(RuntimeError, match=web_api.NANOBANANA_KEYRING_SERVICE):
+        client.get_image_nanobanana("nano-banana-2-1", "a cat", "3:4", images=[image_file(tmp_path, "a")])
+    assert web.posts == []
+
+
 def test_urls_need_no_postimages_key(web, monkeypatch, client):
     monkeypatch.setattr(web_api.keyring, "get_password",
                         lambda service, user: {web_api.NANOBANANA_KEYRING_SERVICE: "nano-key"}.get(service))

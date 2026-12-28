@@ -139,9 +139,9 @@ class ImageWebAPIClient:
             RuntimeError: If a key is not saved, or the task or an upload to postimages fails.
             TimeoutError: If it is not done within ``TIMEOUT_SECONDS``.
         """
+        api_key = self._load_api_key(NANOBANANA_KEYRING_SERVICE)
         if images:
             kwargs["images"] = self._public_urls(images)
-        api_key = self._load_api_key(NANOBANANA_KEYRING_SERVICE)
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         task = self._post("create", headers, {"model": model, "input": {
             "prompt": prompt, "resolution": self.resolution, "aspect_ratio": aspect_ratio, **kwargs}})
