@@ -28,6 +28,8 @@ Metadata
 Each image directory has a ``METADATA_FILE``: file name -> how the image was made.  A reference is described under
 its fixed name, ``<name>_<tag>_<view>.png``, and each new attempt overwrites the description: it is always that of
 the latest attempt, whose original file name is kept as ``generated_as``.
+
+For reference images that have no metadata, build it from their file names: see ``build_reference_metadata``.
 """
 
 import os

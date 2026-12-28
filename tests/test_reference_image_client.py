@@ -6,6 +6,7 @@ import os
 import pytest
 from PIL import Image
 
+from image_api.build_reference_metadata import build_metadata
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_image_client import ReferenceImageClient, make_scene
 
@@ -107,6 +108,21 @@ def test_scene(jane, calls, tmp_path):
     assert "makeup" not in scene["prompt"]  # naming what a character does not have may make the model draw it
     saved = metadata(tmp_path / "scenes")["task-4.png"]
     assert saved["characters"]["Bob"] == {"tag": "suit", "views": ["front"]}
+
+
+def test_metadata_built_from_file_names(calls, tmp_path):
+    jane = make_client(tmp_path, "Jane", "female")
+    (tmp_path / "jane" / "jane_red_dress_front.png").touch()
+    build_metadata(jane.image_dir)
+    images = metadata(tmp_path / "jane")
+    images["jane_red_dress_front.png"]["description"] = "woman in a red dress"  # filled in by hand
+    (tmp_path / "jane" / "metadata.json").write_text(json.dumps(images), encoding="utf-8")
+
+    jane.make_back_ref("red dress")
+    make_scene({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "16:9", str(tmp_path / "scenes"))
+
+    assert [os.path.basename(path) for path in calls[0]["images"]] == ["jane_red_dress_front.png"]
+    assert "attached image 1 (front view): woman in a red dress." in calls[1]["prompt"]
 
 
 def test_cancelled_ref(jane, calls, tmp_path, monkeypatch, capsys):
