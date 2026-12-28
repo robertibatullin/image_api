@@ -39,6 +39,7 @@ class Web:
         self.refuse = False
         self.statuses = ["processing", "completed"]
         self.create_status_code = 200
+        self.result_format = "PNG"
 
     def post(self, url, data=None, json=None, **kwargs):
         self.posts.append((url, data or json))
@@ -53,7 +54,7 @@ class Web:
 
     def get(self, url, **kwargs):
         buffer = io.BytesIO()
-        Image.new("RGB", (3, 4)).save(buffer, "PNG")
+        Image.new("RGB", (3, 4)).save(buffer, self.result_format)
         return Response(buffer.getvalue())
 
 
@@ -106,6 +107,31 @@ def test_upload(web, client, tmp_path, capsys):
     assert "uploaded successfully to postimages. Web link: https://i.postimg.cc/x/b.png" in capsys.readouterr().out
 
 
+def test_unchanged_image_is_uploaded_once(web, client, tmp_path):
+    path = image_file(tmp_path, "red_dress")
+    assert client.upload_to_postimages(path) == client.upload_to_postimages(path)
+    assert len(web.posts) == 1
+
+
+def test_same_name_in_another_gallery_is_uploaded(web, client, tmp_path):
+    path = image_file(tmp_path, "a")
+    client.upload_to_postimages(path)
+    client.postimages_gallery = "other"
+    client.upload_to_postimages(path)
+    assert len(web.posts) == 2
+
+
+@pytest.mark.parametrize("answers, uploads", [(["u"], 1), (["what?", "R"], 2)])
+def test_changed_image_asks(web, client, tmp_path, monkeypatch, answers, uploads):
+    path = image_file(tmp_path, "red_dress")
+    client.upload_to_postimages(path)
+    Image.new("RGB", (2, 2)).save(tmp_path / "red-dress.png")
+    monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
+    assert len(client.upload_to_postimages(str(tmp_path / "red-dress.png"))) == 1
+    assert len(web.posts) == uploads
+    assert answers == []
+
+
 def test_upload_refused(web, client, tmp_path):
     web.refuse = True
     with pytest.raises(RuntimeError, match="Wrong key"):
@@ -119,6 +145,14 @@ def test_get_image(web, client, tmp_path, capsys):
     assert web.posts[0][1] == {"model": "nano-banana-2-1",
                                "input": {"prompt": "a cat", "resolution": "1k", "aspect_ratio": "3:4", "seed": 7}}
     assert "waiting for the response" in capsys.readouterr().out
+
+
+def test_jpeg_result_is_saved_as_png(web, client, tmp_path):
+    web.result_format = "JPEG"
+    client.get_image_nanobanana("nano-banana-2-1", "a cat", "3:4")
+    assert [path.name for path in (tmp_path / "images").iterdir()] == ["task-1.png"]
+    with Image.open(tmp_path / "images" / "task-1.png") as saved:
+        assert saved.format == "PNG"
 
 
 def test_local_and_remote_references_keep_order(web, client, tmp_path):

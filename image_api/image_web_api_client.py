@@ -35,10 +35,12 @@ Anyone who has the direct URL can open an uploaded image.
 """
 
 import base64
+import hashlib
+import io
+import json
 import os
 import time
 from dataclasses import dataclass
-from urllib.parse import urlparse
 from xml.etree import ElementTree
 
 import keyring
@@ -69,6 +71,24 @@ POSTIMAGES_CLIENT_FIELDS = {
 """The client identification postimages requires: it refuses an upload without it.  The API is undocumented; these
 constants are the ones its open-source clients send, not secrets of an account."""
 
+UPLOADS_FILE = "postimages_uploads.json"
+"""The record of the uploaded images: gallery -> image name -> the file's hash and direct URL."""
+
+
+def load_json(path: str) -> dict:
+    """The dictionary saved in the file ``path``, empty if there is no such file."""
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_json(path: str, data: dict) -> None:
+    """Save ``data`` to the file ``path``, making its directory if missing."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
 
 @dataclass
 class ImageWebAPIClient:
@@ -87,6 +107,11 @@ class ImageWebAPIClient:
     def upload_to_postimages(self, *image_paths: str) -> list[str]:
         """Upload images to ``postimages_gallery`` and return their direct URLs.
 
+        The API cannot list a gallery, so the uploads are recorded in ``UPLOADS_FILE`` in ``destination_dir``.  An
+        unchanged file is not uploaded again.  If another image of the same name was uploaded before, you are asked
+        whether to replace it or to use its URL.  The client cannot delete either (the delete link in the
+        API's answer is a 404, as of December 2026): a replaced image stays until you delete it on the website.  If you delete one that is still in use, delete its record too.
+
         postimages may scale the image behind the direct URL down.  Measured in December 2026: a landscape image
         to 1280 px of width, a portrait or square one to 800 px of height.
 
@@ -101,11 +126,22 @@ class ImageWebAPIClient:
             RuntimeError: If a key is not saved, or postimages refuses an image (a bad key, an unsupported file).
         """
         api_key = self._load_api_key(POSTIMAGES_KEYRING_SERVICE)
+        record_path = os.path.join(self.destination_dir, UPLOADS_FILE)
+        record = load_json(record_path)
+        uploads = record.setdefault(self.postimages_gallery, {})
         urls = []
         for path in image_paths:
             name, extension = os.path.splitext(os.path.basename(path))
             with open(path, "rb") as f:
-                image = base64.b64encode(f.read())
+                content = f.read()
+            sha256 = hashlib.sha256(content).hexdigest()
+            gallery_name = name.replace("_", "-")  # postimages renames the images so
+            uploaded = uploads.get(gallery_name)
+            if uploaded and (uploaded["sha256"] == sha256 or not self._confirm_replacing(path, uploaded["url"])):
+                print(f"Using the uploaded image for {path}: {uploaded['url']}")
+                urls.append(uploaded["url"])
+                continue
+            image = base64.b64encode(content)
             print(f"Uploading image {path} to postimages...")
             # Without optsize=0 every image is resized to 1024 px, small ones are enlarged.
             response = requests.post(POSTIMAGES_UPLOAD_URL, timeout=120, data={
@@ -117,8 +153,19 @@ class ImageWebAPIClient:
             if answer.get("success") != "1":
                 raise RuntimeError(f"postimages refused {path}: {answer.findtext('error')}")
             urls.append(answer.findtext("links/hotlink"))
+            uploads[gallery_name] = {"sha256": sha256, "url": urls[-1]}
+            save_json(record_path, record)
             print(f"Image {path} uploaded successfully to postimages. Web link: {urls[-1]}")
         return urls
+
+    @staticmethod
+    def _confirm_replacing(path: str, url: str) -> bool:
+        """Ask whether to upload ``path`` in place of the different image of the same name at ``url``."""
+        while True:
+            answer = input(f"A different image named like {path} is in the gallery: {url}\n"
+                           "[r]eplace it, or [u]se the existing one? ").strip().lower()
+            if answer in ("r", "u"):
+                return answer == "r"
 
     def get_image_nanobanana(self, model: str, prompt: str, aspect_ratio: str,
                              images: list[str] | None = None, **kwargs) -> Image.Image:
@@ -132,7 +179,7 @@ class ImageWebAPIClient:
             **kwargs:     The model's other ``input`` fields, as its doc names them.
 
         Returns:
-            The image, loaded and saved under the task's ID: the last expression of a notebook cell displays it.
+            The image, loaded and saved as a PNG under the task's ID: the last expression of a notebook cell displays it.
 
         Raises:
             requests.HTTPError: If the API refuses a request (a bad key, no credits left, a bad parameter).
@@ -150,12 +197,10 @@ class ImageWebAPIClient:
         url = self._wait(task_id, headers)[0]
         print(f"nanobanana is done, downloading the image: {url}")
         os.makedirs(self.destination_dir, exist_ok=True)
-        extension = os.path.splitext(urlparse(url).path)[1] or ".png"
-        path = os.path.join(self.destination_dir, f"{task_id}{extension}")
+        path = os.path.join(self.destination_dir, f"{task_id}.png")
         response = requests.get(url, timeout=60)
         response.raise_for_status()
-        with open(path, "wb") as f:
-            f.write(response.content)
+        Image.open(io.BytesIO(response.content)).save(path, "PNG")
         print(f"Image saved to {path}")
         image = Image.open(path)
         image.load()
