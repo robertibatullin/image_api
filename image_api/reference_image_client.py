@@ -7,7 +7,7 @@ Usage
     from image_api.reference_image_client import ReferenceImageClient, generate_scene, scene_prompt
 
     jane = ReferenceImageClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
-    prompt = jane.front_ref_prompt(description="30-years old blonde woman in a red dress", tag="red dress")
+    prompt = jane.front_ref_prompt(tag="red dress", description="30-years old blonde woman in a red dress")
     print(prompt)
     # Edit "prompt" in ./jane/metadata.json if needed, then send it:
     jane.generate_ref("red dress", "front", model="nano-banana-3")
@@ -17,7 +17,7 @@ Usage
     # Rename to jane_red_dress_back.png.
 
     # The same woman in another look, made from one or several of her looks:
-    jane.front_ref_prompt(description="woman in a cafe", tag="cafe",
+    jane.front_ref_prompt(tag="cafe", description="sitting at a cafe table",
                           sources={"red dress": ["clothing", "shoes"], "white dress": ["hairstyle"]})
     jane.generate_ref("cafe", "front")
 
@@ -87,12 +87,14 @@ class ReferenceImageClient:
         os.makedirs(self.image_dir, exist_ok=True)
         self.web_client = ImageWebAPIClient(self.postimage_gallery, self.image_dir, self.resolution)
 
-    def front_ref_prompt(self, description: str, tag: str, sources: dict[str, list[str]] | None = None) -> str:
+    def front_ref_prompt(self, tag: str, description: str | None = None,
+                         sources: dict[str, list[str]] | None = None) -> str:
         """Build and save the prompt for the front view of a look, which its other views are made from.
 
         Args:
-            description: The character in this look.
             tag:         The name of this look.
+            description: Without ``sources``, the character in this look.  With them, only what the attached images
+                         don't show, e.g. ``wearing a white dress``; None if they show everything.
             sources:     The looks whose front views to attach, and what to retain from each:
                          ``{"red dress": ["clothing"], "white dress": ["hairstyle"]}``.  The face and the body
                          proportions are always retained from the first one, its list may be empty.  None for the
@@ -102,10 +104,13 @@ class ReferenceImageClient:
             The prompt.
 
         Raises:
-            ValueError: If a source other than the first has nothing to retain.
+            ValueError: If there is neither a description nor a source, or a source other than the first has nothing to
+                        retain.
             FileNotFoundError: If a source has no front view.
         """
-        prompt = f"Full-length photo: {description}. "
+        if not (description or sources):
+            raise ValueError(f"Describe {self.name} in '{tag}': there is no source to take the character from.")
+        prompt = f"Full-length photo: {description}. " if description else "Full-length photo. "
         for number, (source_tag, retain) in enumerate((sources or {}).items(), start=1):
             if number == 1:
                 retain = ["face", "body proportions", *retain]
@@ -214,10 +219,9 @@ def scene_prompt(characters: dict[ReferenceImageClient, dict], description: str,
             number += 1
             details = f", {metadata['details']}" if metadata.get("details") else ""
             views.append(f"image {number} ({view} view{details})")
-        character = client.reference(look["tag"], "front")[1]["description"]
-        prompt += (f" {client.name} is the {client.gender} character shown in the attached {_join(views)}: {character}."
-                   f" Keep the face, body proportions and overall look of {client.name} exactly the same.")
+        prompt += f" {client.name} is the {client.gender} character shown in the attached {_join(views)}."
     prompt += " Take only the characters from the attached images, not their poses or the white backdrop."
+    prompt += " Keep the face, body proportions and overall look of each character exactly the same."
     _save_metadata(image_dir, _scene_file_name(name), {
         "description": description, "characters": {client.name: look for client, look in characters.items()},
         "prompt": prompt, "generated_as": None})

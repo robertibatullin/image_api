@@ -10,8 +10,7 @@ The files must be named as ``ReferenceImageClient`` names them: ``<name>_<tag>_<
 tag may contain underscores and the view is one of ``POSES``.  Any other file is reported and left out.
 
 Only what the name tells is saved: name, tag and view.  Images that are in the metadata already keep their
-description.  Then add a ``description`` to each front view by hand: ``scene_prompt`` needs it for its prompt.  You may
-also add ``details`` to any view.
+description.  You may add ``details`` to any view by hand: ``scene_prompt`` puts them into its prompt.
 """
 
 import argparse

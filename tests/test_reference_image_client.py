@@ -39,7 +39,7 @@ def make_client(tmp_path, name: str, gender: str) -> ReferenceImageClient:
 def jane(calls, tmp_path):
     """Jane with an accepted front view in the red dress."""
     jane = make_client(tmp_path, "Jane", "female")
-    jane.front_ref_prompt("30-years old blonde woman in a red dress", "red dress")
+    jane.front_ref_prompt("red dress", "30-years old blonde woman in a red dress")
     accept(jane.generate_ref("red dress", "front"), "jane_red_dress_front.png")
     return jane
 
@@ -76,7 +76,7 @@ def test_other_views_are_made_from_the_front(jane, calls, tmp_path, view):
 
 
 def test_prompt_is_saved_without_a_call(jane, calls, tmp_path):
-    prompt = jane.front_ref_prompt("woman in a red dress with a belt", "red dress")
+    prompt = jane.front_ref_prompt("red dress", "woman in a red dress with a belt")
     assert len(calls) == 1
     saved = metadata(tmp_path / "jane")["jane_red_dress_front.png"]  # overwritten, though an image was accepted
     assert (saved["prompt"], saved["generated_as"]) == (prompt, None)
@@ -97,7 +97,7 @@ def test_edited_prompt_and_model(jane, calls, tmp_path):
 
 
 def test_new_look_from_one_source(jane, calls):
-    jane.front_ref_prompt("woman in a white dress", "white dress", sources={"red dress": ["hair", "shoes"]})
+    jane.front_ref_prompt("white dress", "woman in a white dress", sources={"red dress": ["hair", "shoes"]})
     jane.generate_ref("white dress", "front")
     assert names(calls[1]["images"]) == ["jane_red_dress_front.png"]
     assert ("The face, body proportions, hair and shoes should look exactly the same as in the attached photo."
@@ -105,29 +105,44 @@ def test_new_look_from_one_source(jane, calls):
 
 
 def test_new_look_from_several_sources(jane, calls):
-    jane.front_ref_prompt("woman in a white dress", "white dress", sources={"red dress": []})
+    jane.front_ref_prompt("white dress", "woman in a white dress", sources={"red dress": []})
     accept(jane.generate_ref("white dress", "front"), "jane_white_dress_front.png")
-    jane.front_ref_prompt("woman in a cafe", "cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
+    jane.front_ref_prompt("cafe", "woman in a cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
     jane.generate_ref("cafe", "front")
     assert names(calls[2]["images"]) == ["jane_white_dress_front.png", "jane_red_dress_front.png"]
     assert ("The face, body proportions and hairstyle should look exactly the same as in attached image 1. "
             "The clothing should look exactly the same as in attached image 2." in calls[2]["prompt"])
 
 
+def test_new_look_without_description(jane, calls, tmp_path):
+    prompt = jane.front_ref_prompt("copy", sources={"red dress": ["clothing"]})
+    assert prompt.startswith("Full-length photo. The face, body proportions and clothing should look exactly")
+    assert metadata(tmp_path / "jane")["jane_copy_front.png"]["description"] is None
+    jane.generate_ref("copy", "front")
+    assert calls[1]["prompt"] == prompt
+
+
+@pytest.mark.parametrize("sources", [None, {}])
+def test_first_look_needs_a_description(jane, tmp_path, sources):
+    with pytest.raises(ValueError, match="cafe"):
+        jane.front_ref_prompt("cafe", sources=sources)
+    assert list(metadata(tmp_path / "jane")) == ["jane_red_dress_front.png"]
+
+
 def test_second_source_needs_something_to_retain(jane):
     with pytest.raises(ValueError, match="white dress"):
-        jane.front_ref_prompt("woman in a cafe", "cafe", sources={"red dress": [], "white dress": []})
+        jane.front_ref_prompt("cafe", "woman in a cafe", sources={"red dress": [], "white dress": []})
 
 
 def test_missing_source_saves_nothing(jane, tmp_path):
     with pytest.raises(FileNotFoundError, match="jane_white_dress_front.png"):
-        jane.front_ref_prompt("woman in a cafe", "cafe", sources={"white dress": ["hairstyle"]})
+        jane.front_ref_prompt("cafe", "woman in a cafe", sources={"white dress": ["hairstyle"]})
     assert list(metadata(tmp_path / "jane")) == ["jane_red_dress_front.png"]
 
 
 def test_image_not_renamed(calls, tmp_path):
     bob = make_client(tmp_path, "Bob", "male")
-    bob.front_ref_prompt("man in a suit", "suit")
+    bob.front_ref_prompt("suit", "man in a suit")
     bob.generate_ref("suit", "front")
     with pytest.raises(FileNotFoundError, match="bob_suit_front.png"):
         bob.back_ref_prompt("suit")
@@ -137,7 +152,7 @@ def test_scene(jane, calls, tmp_path):
     jane.back_ref_prompt("red dress", details="hair in ponytail")
     accept(jane.generate_ref("red dress", "back"), "jane_red_dress_back.png")
     bob = make_client(tmp_path, "Bob", "male")
-    bob.front_ref_prompt("man in a suit", "suit")
+    bob.front_ref_prompt("suit", "man in a suit")
     accept(bob.generate_ref("suit", "front"), "bob_suit_front.png")
     scenes = tmp_path / "scenes"
 
@@ -154,8 +169,9 @@ def test_scene(jane, calls, tmp_path):
                                "https://jane-gallery/jane_red_dress_back.png",
                                "https://bob-gallery/bob_suit_front.png"]
     assert "Photo of Jane and Bob: Jane and Bob in a cafe." in prompt
-    assert "image 1 (front view) and image 2 (back view, hair in ponytail): 30-years old blonde" in prompt
-    assert "attached image 3 (front view): man in a suit." in prompt
+    assert "image 1 (front view) and image 2 (back view, hair in ponytail)." in prompt
+    assert "attached image 3 (front view)." in prompt
+    assert "blonde" not in prompt and "man in a suit" not in prompt  # the images show the characters
     assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
     saved = metadata(scenes)["night_cafe.png"]
     assert saved["characters"]["Bob"] == {"tag": "suit", "views": ["front"]}
@@ -178,4 +194,4 @@ def test_metadata_built_from_file_names(calls, tmp_path):
                           str(tmp_path / "scenes"))
 
     assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
-    assert "attached image 1 (front view): woman in a red dress." in prompt
+    assert "attached image 1 (front view)." in prompt
