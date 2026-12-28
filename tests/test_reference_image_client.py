@@ -1,4 +1,4 @@
-"""ReferenceImageClient and make_scene with the image generation and the uploads faked."""
+"""ReferenceImageClient and the scenes with the image generation and the uploads faked."""
 
 import json
 import os
@@ -8,12 +8,12 @@ from PIL import Image
 
 from image_api.build_reference_metadata import build_metadata
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.reference_image_client import ReferenceImageClient, make_scene
+from image_api.reference_image_client import ReferenceImageClient, generate_scene, scene_prompt
 
 
 @pytest.fixture
 def calls(monkeypatch):
-    """The recorded calls of get_image_nanobanana, all confirmed; the images are saved as task-1.png, task-2.png..."""
+    """The recorded calls of get_image_nanobanana; the images are saved as task-1.png, task-2.png..."""
     calls = []
 
     def generate(self, model, prompt, aspect_ratio, images=None):
@@ -28,7 +28,6 @@ def calls(monkeypatch):
     monkeypatch.setattr(ImageWebAPIClient, "get_image_nanobanana", generate)
     monkeypatch.setattr(ImageWebAPIClient, "upload_to_postimages", lambda self, *paths: [
         f"https://{self.postimages_gallery}/{os.path.basename(path)}" for path in paths])
-    monkeypatch.setattr("builtins.input", lambda question: "y")
     return calls
 
 
@@ -40,111 +39,152 @@ def make_client(tmp_path, name: str, gender: str) -> ReferenceImageClient:
 def jane(calls, tmp_path):
     """Jane with an accepted front view in the red dress."""
     jane = make_client(tmp_path, "Jane", "female")
-    jane.make_front_ref("30-years old blonde woman in a red dress", "red dress")
-    (tmp_path / "jane" / "task-1.png").rename(tmp_path / "jane" / "jane_red_dress_front.png")
+    jane.front_ref_prompt("30-years old blonde woman in a red dress", "red dress")
+    accept(jane.generate_ref("red dress", "front"), "jane_red_dress_front.png")
     return jane
+
+
+def accept(image, file_name: str) -> None:
+    os.rename(image.filename, os.path.join(os.path.dirname(image.filename), file_name))
 
 
 def metadata(directory) -> dict:
     return json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
 
 
+def names(paths: list[str]) -> list[str]:
+    return [os.path.basename(path) for path in paths]
+
+
 def test_first_front_ref(jane, calls, tmp_path):
     call = calls[0]
-    assert (call["model"], call["aspect_ratio"], call["images"]) == ("nano-banana-3", "9:16", None)
+    assert (call["model"], call["aspect_ratio"], call["images"]) == ("nano-banana-3", "9:16", [])
     assert call["prompt"].startswith("Full-length photo: 30-years old blonde woman in a red dress. Standing straight")
     saved = metadata(tmp_path / "jane")["jane_red_dress_front.png"]
     assert (saved["tag"], saved["view"], saved["generated_as"]) == ("red dress", "front", "task-1.png")
-    assert saved["prompt"] == call["prompt"]
+    assert (saved["prompt"], saved["model"]) == (call["prompt"], "nano-banana-3")
 
 
 @pytest.mark.parametrize("view", ["back", "side"])
 def test_other_views_are_made_from_the_front(jane, calls, tmp_path, view):
-    getattr(jane, f"make_{view}_ref")("red dress", details="hair in ponytail")
-    assert [os.path.basename(path) for path in calls[1]["images"]] == ["jane_red_dress_front.png"]
+    getattr(jane, f"{view}_ref_prompt")("red dress", details="hair in ponytail")
+    jane.generate_ref("red dress", view)
+    assert names(calls[1]["images"]) == ["jane_red_dress_front.png"]
     assert f"{view} view of the same female character" in calls[1]["prompt"]
     assert "hair in ponytail" in calls[1]["prompt"]
     assert metadata(tmp_path / "jane")[f"jane_red_dress_{view}.png"]["details"] == "hair in ponytail"
 
 
-def test_new_look(jane, calls):
-    jane.make_front_ref("woman in a white dress", "white dress", source_tag="red dress", retain=["hair", "shoes"])
-    assert [os.path.basename(path) for path in calls[1]["images"]] == ["jane_red_dress_front.png"]
-    assert "The face, body proportions, hair and shoes should look exactly the same" in calls[1]["prompt"]
-
-
-def test_retain_needs_source(jane, calls):
-    with pytest.raises(ValueError, match="source_tag"):
-        jane.make_front_ref("woman in a white dress", "white dress", retain=["hair"])
+def test_prompt_is_saved_without_a_call(jane, calls, tmp_path):
+    prompt = jane.front_ref_prompt("woman in a red dress with a belt", "red dress")
     assert len(calls) == 1
+    saved = metadata(tmp_path / "jane")["jane_red_dress_front.png"]  # overwritten, though an image was accepted
+    assert (saved["prompt"], saved["generated_as"]) == (prompt, None)
+    assert saved["description"] == "woman in a red dress with a belt"
+
+
+def test_edited_prompt_and_model(jane, calls, tmp_path):
+    jane.back_ref_prompt("red dress")
+    jane.generate_ref("red dress", "back", prompt="My prompt", model="nano-banana-pro")
+    assert (calls[1]["prompt"], calls[1]["model"]) == ("My prompt", "nano-banana-pro")
+    saved = metadata(tmp_path / "jane")["jane_red_dress_back.png"]
+    assert (saved["prompt"], saved["model"], saved["generated_as"]) == ("My prompt", "nano-banana-pro", "task-2.png")
+    jane.generate_ref("red dress", "back")  # another attempt with the edited prompt, and the default model
+    assert (calls[2]["prompt"], calls[2]["model"]) == ("My prompt", "nano-banana-3")
+
+
+def test_edited_prompt_is_kept_if_the_call_fails(jane, tmp_path, monkeypatch):
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("Task failed")
+
+    monkeypatch.setattr(ImageWebAPIClient, "get_image_nanobanana", fail)
+    jane.back_ref_prompt("red dress")
+    with pytest.raises(RuntimeError):
+        jane.generate_ref("red dress", "back", prompt="My prompt")
+    saved = metadata(tmp_path / "jane")["jane_red_dress_back.png"]
+    assert (saved["prompt"], saved["generated_as"]) == ("My prompt", None)
+
+
+def test_new_look_from_one_source(jane, calls):
+    jane.front_ref_prompt("woman in a white dress", "white dress", sources={"red dress": ["hair", "shoes"]})
+    jane.generate_ref("white dress", "front")
+    assert names(calls[1]["images"]) == ["jane_red_dress_front.png"]
+    assert ("The face, body proportions, hair and shoes should look exactly the same as in the attached photo."
+            in calls[1]["prompt"])
+
+
+def test_new_look_from_several_sources(jane, calls):
+    jane.front_ref_prompt("woman in a white dress", "white dress", sources={"red dress": []})
+    accept(jane.generate_ref("white dress", "front"), "jane_white_dress_front.png")
+    jane.front_ref_prompt("woman in a cafe", "cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
+    jane.generate_ref("cafe", "front")
+    assert names(calls[2]["images"]) == ["jane_white_dress_front.png", "jane_red_dress_front.png"]
+    assert ("The face, body proportions and hairstyle should look exactly the same as in attached image 1. "
+            "The clothing should look exactly the same as in attached image 2." in calls[2]["prompt"])
+
+
+def test_second_source_needs_something_to_retain(jane):
+    with pytest.raises(ValueError, match="white dress"):
+        jane.front_ref_prompt("woman in a cafe", "cafe", sources={"red dress": [], "white dress": []})
+
+
+def test_missing_source_saves_nothing(jane, tmp_path):
+    with pytest.raises(FileNotFoundError, match="jane_white_dress_front.png"):
+        jane.front_ref_prompt("woman in a cafe", "cafe", sources={"white dress": ["hairstyle"]})
+    assert list(metadata(tmp_path / "jane")) == ["jane_red_dress_front.png"]
 
 
 def test_image_not_renamed(calls, tmp_path):
     bob = make_client(tmp_path, "Bob", "male")
-    bob.make_front_ref("man in a suit", "suit")
+    bob.front_ref_prompt("man in a suit", "suit")
+    bob.generate_ref("suit", "front")
     with pytest.raises(FileNotFoundError, match="bob_suit_front.png"):
-        bob.make_back_ref("suit")
-    assert len(calls) == 1
+        bob.back_ref_prompt("suit")
 
 
 def test_scene(jane, calls, tmp_path):
-    jane.make_back_ref("red dress", details="hair in ponytail")
-    (tmp_path / "jane" / "task-2.png").rename(tmp_path / "jane" / "jane_red_dress_back.png")
+    jane.back_ref_prompt("red dress", details="hair in ponytail")
+    accept(jane.generate_ref("red dress", "back"), "jane_red_dress_back.png")
     bob = make_client(tmp_path, "Bob", "male")
-    bob.make_front_ref("man in a suit", "suit")
-    (tmp_path / "bob" / "task-3.png").rename(tmp_path / "bob" / "bob_suit_front.png")
+    bob.front_ref_prompt("man in a suit", "suit")
+    accept(bob.generate_ref("suit", "front"), "bob_suit_front.png")
+    scenes = tmp_path / "scenes"
 
-    make_scene({jane: {"tag": "red dress", "views": ["front", "back"]}, bob: {"tag": "suit", "views": ["front"]}},
-               "Jane and Bob in a cafe", "16:9", str(tmp_path / "scenes"))
+    prompt = scene_prompt({jane: {"tag": "red dress", "views": ["front", "back"]},
+                           bob: {"tag": "suit", "views": ["front"]}},
+                          "Jane and Bob in a cafe", "Night cafe", str(scenes))
+    assert len(calls) == 3
+    assert metadata(scenes)["night_cafe.png"]["prompt"] == prompt
+    generate_scene([bob, jane], "Night cafe", "16:9", str(scenes), model="nano-banana-pro")
 
     scene = calls[-1]
-    assert scene["aspect_ratio"] == "16:9"
-    assert scene["images"] == ["https://jane-gallery/jane_red_dress_front.png",
+    assert (scene["aspect_ratio"], scene["model"], scene["prompt"]) == ("16:9", "nano-banana-pro", prompt)
+    assert scene["images"] == ["https://jane-gallery/jane_red_dress_front.png",  # as numbered in the prompt
                                "https://jane-gallery/jane_red_dress_back.png",
                                "https://bob-gallery/bob_suit_front.png"]
-    assert "Photo of Jane and Bob: Jane and Bob in a cafe." in scene["prompt"]
-    assert "image 1 (front view) and image 2 (back view, hair in ponytail): 30-years old blonde" in scene["prompt"]
-    assert "attached image 3 (front view): man in a suit." in scene["prompt"]
-    assert "makeup" not in scene["prompt"]  # naming what a character does not have may make the model draw it
-    saved = metadata(tmp_path / "scenes")["task-4.png"]
+    assert "Photo of Jane and Bob: Jane and Bob in a cafe." in prompt
+    assert "image 1 (front view) and image 2 (back view, hair in ponytail): 30-years old blonde" in prompt
+    assert "attached image 3 (front view): man in a suit." in prompt
+    assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
+    saved = metadata(scenes)["night_cafe.png"]
     assert saved["characters"]["Bob"] == {"tag": "suit", "views": ["front"]}
+    assert (saved["aspect_ratio"], saved["generated_as"]) == ("16:9", "task-4.png")
 
 
 def test_metadata_built_from_file_names(calls, tmp_path):
     jane = make_client(tmp_path, "Jane", "female")
     (tmp_path / "jane" / "jane_red_dress_front.png").touch()
     build_metadata(jane.image_dir)
+    with pytest.raises(ValueError, match="jane_red_dress_front.png"):  # it has no prompt
+        jane.generate_ref("red dress", "front")
     images = metadata(tmp_path / "jane")
     images["jane_red_dress_front.png"]["description"] = "woman in a red dress"  # filled in by hand
     (tmp_path / "jane" / "metadata.json").write_text(json.dumps(images), encoding="utf-8")
 
-    jane.make_back_ref("red dress")
-    make_scene({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "16:9", str(tmp_path / "scenes"))
+    jane.back_ref_prompt("red dress")
+    jane.generate_ref("red dress", "back")
+    prompt = scene_prompt({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "cafe",
+                          str(tmp_path / "scenes"))
 
-    assert [os.path.basename(path) for path in calls[0]["images"]] == ["jane_red_dress_front.png"]
-    assert "attached image 1 (front view): woman in a red dress." in calls[1]["prompt"]
-
-
-def test_cancelled_ref(jane, calls, tmp_path, monkeypatch, capsys):
-    before = metadata(tmp_path / "jane")
-    monkeypatch.setattr("builtins.input", lambda question: "n")
-    assert jane.make_back_ref("red dress", details="hair in ponytail") is None
-    shown = capsys.readouterr().out
-    assert "hair in ponytail" in shown and "jane_red_dress_front.png" in shown
-    assert len(calls) == 1
-    assert metadata(tmp_path / "jane") == before
-
-
-def test_cancelled_scene(jane, calls, tmp_path, monkeypatch, capsys):
-    def upload(self, *paths):
-        raise AssertionError("uploaded before the confirmation")
-
-    monkeypatch.setattr(ImageWebAPIClient, "upload_to_postimages", upload)
-    answers = iter(["", "n"])  # an unclear answer is asked again
-    monkeypatch.setattr("builtins.input", lambda question: next(answers))
-    assert make_scene({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "16:9",
-                      str(tmp_path / "scenes")) is None
-    shown = capsys.readouterr().out
-    assert "Photo of Jane: in a cafe." in shown and "jane_red_dress_front.png" in shown
-    assert len(calls) == 1
-    assert not (tmp_path / "scenes").exists()
+    assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
+    assert "attached image 1 (front view): woman in a red dress." in prompt

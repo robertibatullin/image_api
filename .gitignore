@@ -1,4 +1,5 @@
 *.ipynb
+!examples/example.ipynb
 test_images/*
 
 # Byte-compiled / optimized / DLL files
