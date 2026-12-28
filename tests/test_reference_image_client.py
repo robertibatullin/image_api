@@ -12,7 +12,7 @@ from image_api.reference_image_client import ReferenceImageClient, make_scene
 
 @pytest.fixture
 def calls(monkeypatch):
-    """The recorded calls of get_image_nanobanana; the images are saved as task-1.png, task-2.png..."""
+    """The recorded calls of get_image_nanobanana, all confirmed; the images are saved as task-1.png, task-2.png..."""
     calls = []
 
     def generate(self, model, prompt, aspect_ratio, images=None):
@@ -27,6 +27,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(ImageWebAPIClient, "get_image_nanobanana", generate)
     monkeypatch.setattr(ImageWebAPIClient, "upload_to_postimages", lambda self, *paths: [
         f"https://{self.postimages_gallery}/{os.path.basename(path)}" for path in paths])
+    monkeypatch.setattr("builtins.input", lambda question: "y")
     return calls
 
 
@@ -103,5 +104,31 @@ def test_scene(jane, calls, tmp_path):
     assert "Photo of Jane and Bob: Jane and Bob in a cafe." in scene["prompt"]
     assert "image 1 (front view) and image 2 (back view, hair in ponytail): 30-years old blonde" in scene["prompt"]
     assert "attached image 3 (front view): man in a suit." in scene["prompt"]
+    assert "makeup" not in scene["prompt"]  # naming what a character does not have may make the model draw it
     saved = metadata(tmp_path / "scenes")["task-4.png"]
     assert saved["characters"]["Bob"] == {"tag": "suit", "views": ["front"]}
+
+
+def test_cancelled_ref(jane, calls, tmp_path, monkeypatch, capsys):
+    before = metadata(tmp_path / "jane")
+    monkeypatch.setattr("builtins.input", lambda question: "n")
+    assert jane.make_back_ref("red dress", details="hair in ponytail") is None
+    shown = capsys.readouterr().out
+    assert "hair in ponytail" in shown and "jane_red_dress_front.png" in shown
+    assert len(calls) == 1
+    assert metadata(tmp_path / "jane") == before
+
+
+def test_cancelled_scene(jane, calls, tmp_path, monkeypatch, capsys):
+    def upload(self, *paths):
+        raise AssertionError("uploaded before the confirmation")
+
+    monkeypatch.setattr(ImageWebAPIClient, "upload_to_postimages", upload)
+    answers = iter(["", "n"])  # an unclear answer is asked again
+    monkeypatch.setattr("builtins.input", lambda question: next(answers))
+    assert make_scene({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "16:9",
+                      str(tmp_path / "scenes")) is None
+    shown = capsys.readouterr().out
+    assert "Photo of Jane: in a cafe." in shown and "jane_red_dress_front.png" in shown
+    assert len(calls) == 1
+    assert not (tmp_path / "scenes").exists()

@@ -20,6 +20,9 @@ Usage
                description="sitting in a cafe at night, with her back reflected in the cafe's window",
                aspect_ratio="16:9", image_dir="./scenes")
 
+Each call shows the prompt and the attached images first, and asks whether to send them.  If you cancel, nothing is
+uploaded, generated or saved, and the call returns None.
+
 Metadata
 --------
 Each image directory has a ``METADATA_FILE``: file name -> how the image was made.  A reference is described under
@@ -77,7 +80,7 @@ class ReferenceImageClient:
         self.web_client = ImageWebAPIClient(self.postimage_gallery, self.image_dir, self.resolution)
 
     def make_front_ref(self, description: str, tag: str, source_tag: str | None = None,
-                       retain: list[str] | None = None) -> Image.Image:
+                       retain: list[str] | None = None) -> Image.Image | None:
         """Generate the front view of a look, which its other views are made from.
 
         Args:
@@ -87,7 +90,7 @@ class ReferenceImageClient:
             retain:      What to keep from ``source_tag`` besides the face and the body proportions.
 
         Returns:
-            The image, saved in ``image_dir`` under a temporary name.
+            The image, saved in ``image_dir`` under a temporary name, or None if you cancel.
 
         Raises:
             ValueError: If ``retain`` is given without ``source_tag``.
@@ -102,7 +105,7 @@ class ReferenceImageClient:
         return self._make_ref("front", tag, prompt, source_tag,
                               description=description, retain=retain or [])
 
-    def make_back_ref(self, tag: str, details: str | None = None) -> Image.Image:
+    def make_back_ref(self, tag: str, details: str | None = None) -> Image.Image | None:
         """Generate the back view of the look ``tag`` from its front view.
 
         Args:
@@ -110,14 +113,14 @@ class ReferenceImageClient:
             details: What the front view does not show.
 
         Returns:
-            The image, saved in ``image_dir`` under a temporary name.
+            The image, saved in ``image_dir`` under a temporary name, or None if you cancel.
 
         Raises:
             FileNotFoundError: If ``tag`` has no front view.
         """
         return self._make_view("back", tag, details)
 
-    def make_side_ref(self, tag: str, details: str | None = None) -> Image.Image:
+    def make_side_ref(self, tag: str, details: str | None = None) -> Image.Image | None:
         """Generate the side view of the look ``tag`` from its front view, like ``make_back_ref``."""
         return self._make_view("side", tag, details)
 
@@ -135,17 +138,20 @@ class ReferenceImageClient:
                                     f"then rename the image you like to {path}")
         return path, metadata
 
-    def _make_view(self, view: str, tag: str, details: str | None) -> Image.Image:
+    def _make_view(self, view: str, tag: str, details: str | None) -> Image.Image | None:
         prompt = (f"Full-length photo: {view} view of the same {self.gender} character as in the attached front view "
                   "photo. Body proportions, hair, clothing, shoes and everything else should be consistent with it. ")
         if details:
             prompt += f"Details: {details}. "
         return self._make_ref(view, tag, prompt, tag, details=details)
 
-    def _make_ref(self, view: str, tag: str, prompt: str, source_tag: str | None, **metadata) -> Image.Image:
+    def _make_ref(self, view: str, tag: str, prompt: str, source_tag: str | None,
+                  **metadata) -> Image.Image | None:
         """Generate a view from ``prompt`` and the front view of ``source_tag``, and save its metadata."""
         images = [self.reference(source_tag, "front")[0]] if source_tag else None
         prompt += f"{POSES[view]} {PHOTO_STYLE}"
+        if not _confirm_sending(prompt, images or []):
+            return None
         image = self.web_client.get_image_nanobanana(self.model, prompt, REFERENCE_ASPECT_RATIO, images=images)
         file_name = self._file_name(tag, view)
         _save_metadata(self.image_dir, file_name, image, {
@@ -159,7 +165,7 @@ class ReferenceImageClient:
 
 
 def make_scene(characters: dict[ReferenceImageClient, dict], description: str, aspect_ratio: str, image_dir: str,
-               model: str = DEFAULT_MODEL, resolution: str = "1k") -> Image.Image:
+               model: str = DEFAULT_MODEL, resolution: str = "1k") -> Image.Image | None:
     """Generate a scene with one or several characters from their reference images.
 
     Args:
@@ -172,7 +178,7 @@ def make_scene(characters: dict[ReferenceImageClient, dict], description: str, a
         resolution:   ``1k``, ``2k``..., as the model takes it.
 
     Returns:
-        The image, saved in ``image_dir``.
+        The image, saved in ``image_dir``, or None if you cancel.
 
     Raises:
         FileNotFoundError: If a character has no such reference image.
@@ -191,8 +197,10 @@ def make_scene(characters: dict[ReferenceImageClient, dict], description: str, a
             views.append(f"image {number} ({view} view{details})")
         character = client.reference(look["tag"], "front")[1]["description"]
         prompt += (f" {client.name} is the {client.gender} character shown in the attached {_join(views)}: {character}."
-                   f" Keep the face, body proportions, hair, makeup and clothing of {client.name} exactly the same.")
+                   f" Keep the face, body proportions and overall look of {client.name} exactly the same.")
     prompt += " Take only the characters from the attached images, not their poses or the white backdrop."
+    if not _confirm_sending(prompt, [path for client in characters for path in paths[client]]):
+        return None
 
     # Each character's own client uploads its references: it knows which of them are in the gallery already.
     urls = [url for client in characters for url in client.web_client.upload_to_postimages(*paths[client])]
@@ -203,6 +211,17 @@ def make_scene(characters: dict[ReferenceImageClient, dict], description: str, a
         "description": description, "aspect_ratio": aspect_ratio,
         "characters": {client.name: look for client, look in characters.items()}, "model": model, "prompt": prompt})
     return image
+
+
+def _confirm_sending(prompt: str, images: list[str]) -> bool:
+    """Show ``prompt`` and the paths of the attached ``images``, and ask whether to send them to nanobanana."""
+    print(f"Prompt: {prompt}")
+    for number, path in enumerate(images, start=1):
+        print(f"Image {number}: {path}")
+    while True:
+        answer = input("Send it to nanobanana? [y]es or [n]o: ").strip().lower()
+        if answer in ("y", "n"):
+            return answer == "y"
 
 
 def _save_metadata(image_dir: str, file_name: str, image: Image.Image, metadata: dict) -> None:
