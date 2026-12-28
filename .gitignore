@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+CLAUDE.md
+TODO.md
+.claude/settings.json
+.claude/hooks/check_bom.ps1
+.claude/skills/close/SKILL.md
