@@ -1,4 +1,4 @@
-"""ReferenceImageClient and the scenes with the image generation and the uploads faked."""
+"""ReferenceImageClient and SceneClient with the image generation and the uploads faked."""
 
 import json
 import os
@@ -8,7 +8,8 @@ from PIL import Image
 
 from image_api.build_reference_metadata import build_metadata
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.reference_image_client import ReferenceImageClient, generate_scene, scene_prompt
+from image_api.reference_image_client import ReferenceImageClient
+from image_api.scene_client import SceneClient
 
 
 @pytest.fixture
@@ -92,8 +93,8 @@ def test_edited_prompt_and_model(jane, calls, tmp_path):
     assert (calls[1]["prompt"], calls[1]["model"]) == ("My prompt", "nano-banana-pro")
     saved = metadata(tmp_path / "jane")["jane_red_dress_back.png"]
     assert (saved["prompt"], saved["model"], saved["generated_as"]) == ("My prompt", "nano-banana-pro", "task-2.png")
-    jane.generate_ref("red dress", "back")  # another attempt with the edited prompt, and the default model
-    assert (calls[2]["prompt"], calls[2]["model"]) == ("My prompt", "nano-banana-3")
+    jane.generate_ref("red dress", "back")  # another attempt with the edited prompt, and the saved model
+    assert (calls[2]["prompt"], calls[2]["model"]) == ("My prompt", "nano-banana-pro")
 
 
 def test_new_look_from_one_source(jane, calls):
@@ -156,12 +157,13 @@ def test_scene(jane, calls, tmp_path):
     accept(bob.generate_ref("suit", "front"), "bob_suit_front.png")
     scenes = tmp_path / "scenes"
 
-    prompt = scene_prompt({jane: {"tag": "red dress", "views": ["front", "back"]},
-                           bob: {"tag": "suit", "views": ["front"]}},
-                          "Jane and Bob in a cafe", "Night cafe", str(scenes))
+    client = SceneClient(str(scenes))
+    prompt = client.scene_prompt({jane: {"tag": "red dress", "views": ["front", "back"]},
+                                  bob: {"tag": "suit", "views": ["front"]}},
+                                 "Night cafe", "Jane and Bob in a cafe")
     assert len(calls) == 3
     assert metadata(scenes)["night_cafe.png"]["prompt"] == prompt
-    generate_scene([bob, jane], "Night cafe", "16:9", str(scenes), model="nano-banana-pro")
+    client.generate_scene([bob, jane], "Night cafe", "16:9", model="nano-banana-pro")
 
     scene = calls[-1]
     assert (scene["aspect_ratio"], scene["model"], scene["prompt"]) == ("16:9", "nano-banana-pro", prompt)
@@ -190,8 +192,42 @@ def test_metadata_built_from_file_names(calls, tmp_path):
 
     jane.back_ref_prompt("red dress")
     jane.generate_ref("red dress", "back")
-    prompt = scene_prompt({jane: {"tag": "red dress", "views": ["front"]}}, "in a cafe", "cafe",
-                          str(tmp_path / "scenes"))
+    prompt = SceneClient(str(tmp_path / "scenes")).scene_prompt(
+        {jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "in a cafe")
 
     assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
     assert "attached image 1 (front view)." in prompt
+
+
+def test_front_prompt_is_rebuilt_from_metadata(jane):
+    prompt = jane.front_ref_prompt("white dress", "wearing a white dress", sources={"red dress": ["hair"]})
+    assert jane.front_ref_prompt("white dress") == prompt
+    assert "attached photo" not in jane.front_ref_prompt("white dress", sources={})
+    assert "white dress" not in jane.front_ref_prompt("white dress", "", sources={"red dress": []})
+
+
+def test_details_are_taken_from_metadata(jane):
+    prompt = jane.back_ref_prompt("red dress", details="hair in ponytail")
+    assert jane.back_ref_prompt("red dress") == prompt
+    assert "ponytail" not in jane.back_ref_prompt("red dress", details="")
+
+
+def test_model_is_taken_from_metadata(jane, calls):
+    jane.generate_ref("red dress", "front", model="nano-banana-pro")
+    jane.front_ref_prompt("red dress")  # a new prompt keeps the model
+    jane.generate_ref("red dress", "front")
+    assert calls[-1]["model"] == "nano-banana-pro"
+
+
+def test_scene_is_rebuilt_from_metadata(jane, calls, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    characters = {jane: {"tag": "red dress", "views": ["front"]}}
+    with pytest.raises(ValueError, match="cafe"):
+        scenes.scene_prompt(characters, "cafe")
+    prompt = scenes.scene_prompt(characters, "cafe", "in a cafe")
+    with pytest.raises(ValueError, match="aspect ratio"):
+        scenes.generate_scene(characters, "cafe")
+    scenes.generate_scene(characters, "cafe", "16:9", model="nano-banana-pro")
+    assert scenes.scene_prompt(characters, "cafe") == prompt
+    scenes.generate_scene(characters, "cafe")
+    assert (calls[-1]["aspect_ratio"], calls[-1]["model"]) == ("16:9", "nano-banana-pro")

@@ -1,10 +1,10 @@
-"""Reference images of a character - front, back and side views in different looks - and scenes made from them.
+"""Reference images of a character: front, back and side views in different looks.
 
 Usage
 -----
 ::
 
-    from image_api.reference_image_client import ReferenceImageClient, generate_scene, scene_prompt
+    from image_api.reference_image_client import ReferenceImageClient
 
     jane = ReferenceImageClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
     prompt = jane.front_ref_prompt(tag="red dress", description="30-years old blonde woman in a red dress")
@@ -21,37 +21,34 @@ Usage
                           sources={"red dress": ["clothing", "shoes"], "white dress": ["hairstyle"]})
     jane.generate_ref("cafe", "front")
 
-    characters = {jane: {"tag": "red dress", "views": ["front", "back"]}}
-    scene_prompt(characters, description="sitting in a cafe at night, with her back reflected in the cafe's window",
-                 name="night cafe", image_dir="./scenes")
-    generate_scene(characters, name="night cafe", aspect_ratio="16:9", image_dir="./scenes")
+What you don't pass to a method is taken from the metadata of the image, if it is described there already:
+``jane.front_ref_prompt("cafe")`` builds the same prompt again.  Pass ``""`` or ``{}`` to drop a saved value.
 
-The ``..._prompt`` functions only build a prompt, save it in the metadata and return it: nothing is uploaded or paid.
-The ``generate_...`` functions send the saved prompt without asking; to change it, edit it in the metadata file.
+For scenes made from these images, see ``scene_client``.
+
+The ``..._prompt`` methods only build a prompt, save it in the metadata and return it: nothing is uploaded or paid.
+``generate_ref`` sends the saved prompt without asking; to change it, edit it in the metadata file.
 
 Metadata
 --------
 Each image directory has a ``METADATA_FILE``: file name -> how the image was made.  An image is described under its
-fixed name, ``<name>_<tag>_<view>.png`` for a reference and ``<name>.png`` for a scene.  Each new prompt overwrites the
-description, even if you have accepted an image already: it is always that of the latest prompt.  ``generated_as`` is
-the original file name of the latest image made from it, null if there is none yet.
+fixed name, ``<name>_<tag>_<view>.png`` for a reference and ``<name>.png`` for a scene (``scene_client``).  Each new
+prompt overwrites the description, even if you have accepted an image already: it is always that of the latest prompt.  Only ``model`` and
+``aspect_ratio`` are kept until the next generation.
+``generated_as`` is the original file name of the latest image made from it, null if there is none yet.
 
 For reference images that have no metadata, build it from their file names: see ``build_reference_metadata``.
 """
 
 import os
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from PIL import Image
 
-from image_api.image_web_api_client import ImageWebAPIClient, load_json, save_json
-
-DEFAULT_MODEL = "nano-banana-3"
+from image_api.helpers import METADATA_FILE, generate, join, load_metadata, save_prompt, saved_prompt
+from image_api.image_web_api_client import ImageWebAPIClient
 
 REFERENCE_ASPECT_RATIO = "9:16"
-
-METADATA_FILE = "metadata.json"
 
 POSES = {
     "front": "Standing straight frontal against a white backdrop, looking straight into the camera.",
@@ -64,7 +61,7 @@ PHOTO_STYLE = ("Shot on a full-frame digital camera, uniform lighting, sharp foc
                "true-to-life color and skin texture.")
 
 
-@dataclass(eq=False)  # compared by identity, so that the clients can be the keys of scene_prompt's characters
+@dataclass(eq=False)  # compared by identity: the clients are the keys of SceneClient's characters
 class ReferenceImageClient:
     """Makes the reference images of one character.
 
@@ -91,13 +88,15 @@ class ReferenceImageClient:
                          sources: dict[str, list[str]] | None = None) -> str:
         """Build and save the prompt for the front view of a look, which its other views are made from.
 
+        ``description`` and ``sources`` that are None are taken from the metadata of this view.
+
         Args:
             tag:         The name of this look.
             description: Without ``sources``, the character in this look.  With them, only what the attached images
-                         don't show, e.g. ``wearing a white dress``; None if they show everything.
+                         don't show, e.g. ``wearing a white dress``; ``""`` if they show everything.
             sources:     The looks whose front views to attach, and what to retain from each:
                          ``{"red dress": ["clothing"], "white dress": ["hairstyle"]}``.  The face and the body
-                         proportions are always retained from the first one, its list may be empty.  None for the
+                         proportions are always retained from the first one, its list may be empty.  ``{}`` for the
                          character's first image.
 
         Returns:
@@ -108,24 +107,29 @@ class ReferenceImageClient:
                         retain.
             FileNotFoundError: If a source has no front view.
         """
+        saved = load_metadata(self.image_dir, self._file_name(tag, "front"))
+        if description is None:
+            description = saved.get("description")
+        if sources is None:
+            sources = saved.get("sources", {})
         if not (description or sources):
             raise ValueError(f"Describe {self.name} in '{tag}': there is no source to take the character from.")
         prompt = f"Full-length photo: {description}. " if description else "Full-length photo. "
-        for number, (source_tag, retain) in enumerate((sources or {}).items(), start=1):
+        for number, (source_tag, retain) in enumerate(sources.items(), start=1):
             if number == 1:
                 retain = ["face", "body proportions", *retain]
             elif not retain:
                 raise ValueError(f"Nothing to retain from '{source_tag}': name it or leave the source out.")
             photo = "the attached photo" if len(sources) == 1 else f"attached image {number}"
-            prompt += f"The {_join(retain)} should look exactly the same as in {photo}. "
-        return self._save_prompt("front", tag, prompt, sources or {}, description=description)
+            prompt += f"The {join(retain)} should look exactly the same as in {photo}. "
+        return self._save_prompt("front", tag, prompt, sources, description=description)
 
     def back_ref_prompt(self, tag: str, details: str | None = None) -> str:
         """Build and save the prompt for the back view of the look ``tag``, made from its front view.
 
         Args:
             tag:     The look, as given to ``front_ref_prompt``.
-            details: What the front view does not show.
+            details: What the front view does not show.  If None, taken from the metadata of this view.
 
         Returns:
             The prompt.
@@ -139,13 +143,13 @@ class ReferenceImageClient:
         """Build and save the prompt for the side view of the look ``tag``, like ``back_ref_prompt``."""
         return self._view_prompt("side", tag, details)
 
-    def generate_ref(self, tag: str, view: str, model: str = DEFAULT_MODEL) -> Image.Image:
+    def generate_ref(self, tag: str, view: str, model: str | None = None) -> Image.Image:
         """Generate a view from its saved prompt and the front views of its sources.  This is a paid call.
 
         Args:
             tag:   The look, as given to the prompt method.
             view:  ``front``, ``back`` or ``side``.
-            model: The nanobanana.io model ID.
+            model: The nanobanana.io model ID.  If None, the one this view was last made with, or ``DEFAULT_MODEL``.
 
         Returns:
             The image, saved in ``image_dir`` under a temporary name.
@@ -155,9 +159,9 @@ class ReferenceImageClient:
             FileNotFoundError: If a source has no front view.
         """
         file_name = self._file_name(tag, view)
-        metadata = _saved_prompt(self.image_dir, file_name)
+        metadata = saved_prompt(self.image_dir, file_name)
         images = [self.reference(source_tag, "front")[0] for source_tag in metadata["sources"]]
-        return _generate(self.web_client, file_name, metadata, model, REFERENCE_ASPECT_RATIO, images)
+        return generate(self.web_client, file_name, metadata, model, REFERENCE_ASPECT_RATIO, images)
 
     def reference(self, tag: str, view: str) -> tuple[str, dict]:
         """The path and the metadata of a reference image.
@@ -167,13 +171,15 @@ class ReferenceImageClient:
         """
         file_name = self._file_name(tag, view)
         path = os.path.join(self.image_dir, file_name)
-        metadata = load_json(os.path.join(self.image_dir, METADATA_FILE)).get(file_name)
-        if metadata is None or not os.path.exists(path):
+        metadata = load_metadata(self.image_dir, file_name)
+        if not metadata or not os.path.exists(path):
             raise FileNotFoundError(f"No {view} view of {self.name} in '{tag}': generate it, "
                                     f"then rename the image you like to {path}")
         return path, metadata
 
     def _view_prompt(self, view: str, tag: str, details: str | None) -> str:
+        if details is None:
+            details = load_metadata(self.image_dir, self._file_name(tag, view)).get("details")
         prompt = (f"Full-length photo: {view} view of the same {self.gender} character as in the attached front view "
                   "photo. Body proportions, hair, clothing and everything else should be consistent with it. ")
         if details:
@@ -185,111 +191,10 @@ class ReferenceImageClient:
         for source_tag in sources:
             self.reference(source_tag, "front")  # raises if missing
         prompt += f"{POSES[view]} {PHOTO_STYLE}"
-        _save_metadata(self.image_dir, self._file_name(tag, view), {
+        save_prompt(self.image_dir, self._file_name(tag, view), {
             "name": self.name, "gender": self.gender, "tag": tag, "view": view, "sources": sources, **metadata,
-            "prompt": prompt, "generated_as": None})
+            "prompt": prompt})
         return prompt
 
     def _file_name(self, tag: str, view: str) -> str:
         return "_".join(f"{self.name} {tag} {view}".lower().split()) + ".png"
-
-
-def scene_prompt(characters: dict[ReferenceImageClient, dict], description: str, name: str, image_dir: str) -> str:
-    """Build and save the prompt for a scene with one or several characters.
-
-    Args:
-        characters:  The look and the views to attach for each character:
-                     ``{jane: {"tag": "red dress", "views": ["front", "back"]}}``.
-        description: What happens in the scene.  With several characters, call them by their names.
-        name:        The name of the scene, which its file name is made from.
-        image_dir:   The directory of the scenes and their metadata, made if missing.
-
-    Returns:
-        The prompt.
-
-    Raises:
-        FileNotFoundError: If a character has no such reference image.
-    """
-    prompt = f"Photo of {_join([client.name for client in characters])}: {description}."
-    number = 0
-    for client, look in characters.items():
-        views = []
-        for view in look["views"]:
-            metadata = client.reference(look["tag"], view)[1]
-            number += 1
-            details = f", {metadata['details']}" if metadata.get("details") else ""
-            views.append(f"image {number} ({view} view{details})")
-        prompt += f" {client.name} is the {client.gender} character shown in the attached {_join(views)}."
-    prompt += " Take only the characters from the attached images, not their poses or the white backdrop."
-    prompt += " Keep the face, body proportions and overall look of each character exactly the same."
-    _save_metadata(image_dir, _scene_file_name(name), {
-        "description": description, "characters": {client.name: look for client, look in characters.items()},
-        "prompt": prompt, "generated_as": None})
-    return prompt
-
-
-def generate_scene(characters: Iterable[ReferenceImageClient], name: str, aspect_ratio: str, image_dir: str,
-                   model: str = DEFAULT_MODEL, resolution: str = "1k") -> Image.Image:
-    """Generate a scene from its saved prompt and the reference images of its characters.  This is a paid call.
-
-    Args:
-        characters:   The clients of the characters, in any order; the dictionary given to ``scene_prompt`` will do.
-                      Their looks and views are those saved by ``scene_prompt``.
-        name:         The name of the scene, as given to ``scene_prompt``.
-        aspect_ratio: ``1:1``, ``3:4``, ``16:9``..., as the model takes it.
-        image_dir:    The directory of the scenes, as given to ``scene_prompt``.
-        model:        The nanobanana.io model ID.
-        resolution:   ``1k``, ``2k``..., as the model takes it.
-
-    Returns:
-        The image, saved in ``image_dir`` under a temporary name.
-
-    Raises:
-        ValueError: If no prompt was built for this scene.
-        KeyError: If the client of one of its characters is not given.
-        FileNotFoundError: If a character has no such reference image.
-    """
-    file_name = _scene_file_name(name)
-    metadata = _saved_prompt(image_dir, file_name)
-    clients = {client.name: client for client in characters}
-    # In the saved order, which the image numbers in the prompt follow.
-    looks = [(clients[character], look) for character, look in metadata["characters"].items()]
-    paths = [[client.reference(look["tag"], view)[0] for view in look["views"]] for client, look in looks]
-    # Each character's own client uploads its references: it knows which of them are in the gallery already.
-    urls = [url for (client, _), views in zip(looks, paths) for url in client.web_client.upload_to_postimages(*views)]
-    web_client = ImageWebAPIClient(looks[0][0].postimage_gallery, image_dir, resolution)
-    return _generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, urls)
-
-
-def _scene_file_name(name: str) -> str:
-    return "_".join(name.lower().split()) + ".png"
-
-
-def _saved_prompt(image_dir: str, file_name: str) -> dict:
-    """The metadata of ``file_name``, checked to hold a prompt that an image can be generated from."""
-    metadata = load_json(os.path.join(image_dir, METADATA_FILE)).get(file_name, {})
-    # References without "sources" are from build_reference_metadata or an older version.
-    if "prompt" not in metadata or not ("sources" in metadata or "characters" in metadata):
-        raise ValueError(f"No prompt to generate {file_name} from in {image_dir}: build it first.")
-    return metadata
-
-
-def _generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, model: str, aspect_ratio: str,
-              images: list[str]) -> Image.Image:
-    """Generate an image from the prompt in ``metadata`` and save what it was made from."""
-    image = web_client.get_image_nanobanana(model, metadata["prompt"], aspect_ratio, images=images)
-    _save_metadata(web_client.destination_dir, file_name,
-                   {**metadata, "model": model, "generated_as": os.path.basename(image.filename)})
-    print(f"If you like the image, rename it to {file_name}")
-    return image
-
-
-def _save_metadata(image_dir: str, file_name: str, metadata: dict) -> None:
-    """Save ``metadata`` under ``file_name`` in the ``METADATA_FILE`` of ``image_dir``."""
-    path = os.path.join(image_dir, METADATA_FILE)
-    save_json(path, {**load_json(path), file_name: metadata})
-
-
-def _join(items: list[str]) -> str:
-    """``a``, ``a and b``, ``a, b and c``."""
-    return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)

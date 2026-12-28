@@ -10,15 +10,16 @@ The files must be named as ``ReferenceImageClient`` names them: ``<name>_<tag>_<
 tag may contain underscores and the view is one of ``POSES``.  Any other file is reported and left out.
 
 Only what the name tells is saved: name, tag and view.  Images that are in the metadata already keep their
-description.  You may add ``details`` to any view by hand: ``scene_prompt`` puts them into its prompt.
+description.  You may add ``details`` to any view by hand: ``SceneClient.scene_prompt`` puts them into its prompt.
 """
 
 import argparse
 import os
 import re
 
+from image_api.helpers import METADATA_FILE
 from image_api.image_web_api_client import UPLOADS_FILE, load_json, save_json
-from image_api.reference_image_client import METADATA_FILE, POSES
+from image_api.reference_image_client import POSES
 
 FILE_NAME = re.compile(rf"([^_\s]+)_([^_\s]+(?:_[^_\s]+)*)_({'|'.join(POSES)})\.png")
 
