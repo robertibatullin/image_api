@@ -9,8 +9,8 @@ Usage
     jane = ReferenceImageClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
     prompt = jane.front_ref_prompt(description="30-years old blonde woman in a red dress", tag="red dress")
     print(prompt)
-    # In the next cell, edit the prompt if needed, then send it:
-    jane.generate_ref("red dress", "front", prompt=prompt.replace("red", "dark red"), model="nano-banana-3")
+    # Edit "prompt" in ./jane/metadata.json if needed, then send it:
+    jane.generate_ref("red dress", "front", model="nano-banana-3")
     # Like it?  Rename the file to jane_red_dress_front.png, else run the cell again.
     jane.back_ref_prompt(tag="red dress", details="hair in ponytail")
     jane.generate_ref("red dress", "back")
@@ -27,8 +27,7 @@ Usage
     generate_scene(characters, name="night cafe", aspect_ratio="16:9", image_dir="./scenes")
 
 The ``..._prompt`` functions only build a prompt, save it in the metadata and return it: nothing is uploaded or paid.
-The ``generate_...`` functions send it without asking: the saved prompt, which you may also edit in the metadata file,
-or the one you pass as ``prompt``, which is then saved instead.
+The ``generate_...`` functions send the saved prompt without asking; to change it, edit it in the metadata file.
 
 Metadata
 --------
@@ -135,15 +134,13 @@ class ReferenceImageClient:
         """Build and save the prompt for the side view of the look ``tag``, like ``back_ref_prompt``."""
         return self._view_prompt("side", tag, details)
 
-    def generate_ref(self, tag: str, view: str, prompt: str | None = None,
-                     model: str = DEFAULT_MODEL) -> Image.Image:
+    def generate_ref(self, tag: str, view: str, model: str = DEFAULT_MODEL) -> Image.Image:
         """Generate a view from its saved prompt and the front views of its sources.  This is a paid call.
 
         Args:
-            tag:    The look, as given to the prompt method.
-            view:   ``front``, ``back`` or ``side``.
-            prompt: The edited prompt, saved instead of the one in the metadata; none to send that one.
-            model:  The nanobanana.io model ID.
+            tag:   The look, as given to the prompt method.
+            view:  ``front``, ``back`` or ``side``.
+            model: The nanobanana.io model ID.
 
         Returns:
             The image, saved in ``image_dir`` under a temporary name.
@@ -155,7 +152,7 @@ class ReferenceImageClient:
         file_name = self._file_name(tag, view)
         metadata = _saved_prompt(self.image_dir, file_name)
         images = [self.reference(source_tag, "front")[0] for source_tag in metadata["sources"]]
-        return _generate(self.web_client, file_name, metadata, prompt, model, REFERENCE_ASPECT_RATIO, images)
+        return _generate(self.web_client, file_name, metadata, model, REFERENCE_ASPECT_RATIO, images)
 
     def reference(self, tag: str, view: str) -> tuple[str, dict]:
         """The path and the metadata of a reference image.
@@ -173,7 +170,7 @@ class ReferenceImageClient:
 
     def _view_prompt(self, view: str, tag: str, details: str | None) -> str:
         prompt = (f"Full-length photo: {view} view of the same {self.gender} character as in the attached front view "
-                  "photo. Body proportions, hair, clothing, shoes and everything else should be consistent with it. ")
+                  "photo. Body proportions, hair, clothing and everything else should be consistent with it. ")
         if details:
             prompt += f"Details: {details}. "
         return self._save_prompt(view, tag, prompt, {tag: []}, details=details)
@@ -228,7 +225,7 @@ def scene_prompt(characters: dict[ReferenceImageClient, dict], description: str,
 
 
 def generate_scene(characters: Iterable[ReferenceImageClient], name: str, aspect_ratio: str, image_dir: str,
-                   prompt: str | None = None, model: str = DEFAULT_MODEL, resolution: str = "1k") -> Image.Image:
+                   model: str = DEFAULT_MODEL, resolution: str = "1k") -> Image.Image:
     """Generate a scene from its saved prompt and the reference images of its characters.  This is a paid call.
 
     Args:
@@ -237,7 +234,6 @@ def generate_scene(characters: Iterable[ReferenceImageClient], name: str, aspect
         name:         The name of the scene, as given to ``scene_prompt``.
         aspect_ratio: ``1:1``, ``3:4``, ``16:9``..., as the model takes it.
         image_dir:    The directory of the scenes, as given to ``scene_prompt``.
-        prompt:       The edited prompt, saved instead of the one in the metadata; none to send that one.
         model:        The nanobanana.io model ID.
         resolution:   ``1k``, ``2k``..., as the model takes it.
 
@@ -258,8 +254,7 @@ def generate_scene(characters: Iterable[ReferenceImageClient], name: str, aspect
     # Each character's own client uploads its references: it knows which of them are in the gallery already.
     urls = [url for (client, _), views in zip(looks, paths) for url in client.web_client.upload_to_postimages(*views)]
     web_client = ImageWebAPIClient(looks[0][0].postimage_gallery, image_dir, resolution)
-    return _generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, prompt, model, aspect_ratio,
-                     urls)
+    return _generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, urls)
 
 
 def _scene_file_name(name: str) -> str:
@@ -275,14 +270,12 @@ def _saved_prompt(image_dir: str, file_name: str) -> dict:
     return metadata
 
 
-def _generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, prompt: str | None, model: str,
-              aspect_ratio: str, images: list[str]) -> Image.Image:
-    """Generate an image from ``prompt``, or else from the one in ``metadata``, and save what it was made from."""
-    metadata = {**metadata, "prompt": prompt or metadata["prompt"], "model": model, "generated_as": None}
-    _save_metadata(web_client.destination_dir, file_name, metadata)  # an edited prompt is kept even if the call fails
+def _generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, model: str, aspect_ratio: str,
+              images: list[str]) -> Image.Image:
+    """Generate an image from the prompt in ``metadata`` and save what it was made from."""
     image = web_client.get_image_nanobanana(model, metadata["prompt"], aspect_ratio, images=images)
     _save_metadata(web_client.destination_dir, file_name,
-                   {**metadata, "generated_as": os.path.basename(image.filename)})
+                   {**metadata, "model": model, "generated_as": os.path.basename(image.filename)})
     print(f"If you like the image, rename it to {file_name}")
     return image
 

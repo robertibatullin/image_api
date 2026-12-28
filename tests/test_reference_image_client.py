@@ -85,24 +85,15 @@ def test_prompt_is_saved_without_a_call(jane, calls, tmp_path):
 
 def test_edited_prompt_and_model(jane, calls, tmp_path):
     jane.back_ref_prompt("red dress")
-    jane.generate_ref("red dress", "back", prompt="My prompt", model="nano-banana-pro")
+    images = metadata(tmp_path / "jane")
+    images["jane_red_dress_back.png"]["prompt"] = "My prompt"  # edited by hand
+    (tmp_path / "jane" / "metadata.json").write_text(json.dumps(images), encoding="utf-8")
+    jane.generate_ref("red dress", "back", model="nano-banana-pro")
     assert (calls[1]["prompt"], calls[1]["model"]) == ("My prompt", "nano-banana-pro")
     saved = metadata(tmp_path / "jane")["jane_red_dress_back.png"]
     assert (saved["prompt"], saved["model"], saved["generated_as"]) == ("My prompt", "nano-banana-pro", "task-2.png")
     jane.generate_ref("red dress", "back")  # another attempt with the edited prompt, and the default model
     assert (calls[2]["prompt"], calls[2]["model"]) == ("My prompt", "nano-banana-3")
-
-
-def test_edited_prompt_is_kept_if_the_call_fails(jane, tmp_path, monkeypatch):
-    def fail(self, *args, **kwargs):
-        raise RuntimeError("Task failed")
-
-    monkeypatch.setattr(ImageWebAPIClient, "get_image_nanobanana", fail)
-    jane.back_ref_prompt("red dress")
-    with pytest.raises(RuntimeError):
-        jane.generate_ref("red dress", "back", prompt="My prompt")
-    saved = metadata(tmp_path / "jane")["jane_red_dress_back.png"]
-    assert (saved["prompt"], saved["generated_as"]) == ("My prompt", None)
 
 
 def test_new_look_from_one_source(jane, calls):
