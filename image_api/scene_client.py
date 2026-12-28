@@ -1,4 +1,4 @@
-"""Scenes with one or several characters, made from their reference images.
+"""Scenes with one or several characters, made from their reference images and any others, of a room, an object...
 
 Usage
 -----
@@ -16,11 +16,17 @@ Usage
     scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
     # Like it?  Rename the file to night_cafe.png, else run the cell again.
 
+``extras`` are attached after the images of the characters.  Say what they are in ``description``, by their numbers::
+
+    scenes.scene_prompt(characters, name="reading", description="reading a book in the room shown in photo 3",
+                        extras=["room.png"])
+
 ``scene_prompt`` only builds a prompt, saves it in the metadata and returns it: nothing is uploaded or paid.
 ``generate_scene`` sends the saved prompt without asking; to change it, edit it in the metadata file.  The metadata is
 kept as that of the reference images, and what you don't pass for a scene described there is taken from it, see ``reference_image_client``.
 """
 
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -44,26 +50,35 @@ class SceneClient:
     resolution: str = "1k"
 
     def scene_prompt(self, characters: dict[ReferenceImageClient, dict], name: str,
-                     description: str | None = None) -> str:
+                     description: str | None = None, extras: list[str] | None = None) -> str:
         """Build and save the prompt for a scene.
 
         Args:
             characters:  The look and the views to attach for each character:
                          ``{jane: {"tag": "red dress", "views": ["front", "back"]}}``.
             name:        The name of the scene, which its file name is made from.
-            description: What happens in the scene.  With several characters, call them by their names.  If None,
-                         taken from the metadata of the scene.
+            description: What happens in the scene.  With several characters, call them by their names.  Call the
+                         ``extras`` by their photo numbers.  If None, taken from the metadata of the scene.
+            extras:      Other images to attach, of a room, an object...: paths of local files or HTTPS URLs.  They are
+                         numbered on after the characters' photos, in this order.  If None, taken from the metadata of
+                         the scene; ``[]`` for none.
 
         Returns:
             The prompt.
 
         Raises:
             ValueError: If there is no description, neither given nor saved.
-            FileNotFoundError: If a character has no such reference image.
+            FileNotFoundError: If a character has no such reference image, or there is no file at a path in ``extras``.
         """
         file_name = self._file_name(name)
+        saved = load_metadata(self.image_dir, file_name)
         if description is None:
-            description = load_metadata(self.image_dir, file_name).get("description")
+            description = saved.get("description")
+        if extras is None:
+            extras = saved.get("extras", [])
+        for extra in extras:
+            if not extra.startswith(("https://", "http://")) and not os.path.isfile(extra):
+                raise FileNotFoundError(f"No image to attach at {extra}")
         if not description:
             raise ValueError(f"Describe the scene '{name}'.")
         prompt = f"Photo of {join([client.name for client in characters])}: {description}."
@@ -74,18 +89,21 @@ class SceneClient:
                 metadata = client.reference(look["tag"], view)[1]
                 number += 1
                 details = f", {metadata['details']}" if metadata.get("details") else ""
-                views.append(f"image {number} ({view} view{details})")
+                views.append(f"photo {number} ({view} view{details})")
             prompt += f" {client.name} is the {client.gender} character shown in the attached {join(views)}."
-        prompt += " Take only the characters from the attached images, not their poses or the white backdrop."
+        photos = "photo" if number == 1 else "photos"
+        if extras:  # only the characters' photos, not the extras
+            photos += " " + join([str(n) for n in range(1, number + 1)])
+        prompt += f" Take only the characters from the attached {photos}, not their poses or the white backdrop."
         prompt += " Keep the face, body proportions and overall look of each character exactly the same."
         save_prompt(self.image_dir, file_name, {
             "description": description, "characters": {client.name: look for client, look in characters.items()},
-            "prompt": prompt})
+            "extras": extras, "prompt": prompt})
         return prompt
 
     def generate_scene(self, characters: Iterable[ReferenceImageClient], name: str,
                        aspect_ratio: str | None = None, model: str | None = None) -> Image.Image:
-        """Generate a scene from its saved prompt and the reference images of its characters.  This is a paid call.
+        """Generate a scene from its saved prompt, its characters' reference images and its extras.  A paid call.
 
         Args:
             characters:   The clients of the characters, in any order; the dictionary given to ``scene_prompt`` will do.
@@ -102,7 +120,7 @@ class SceneClient:
         Raises:
             ValueError: If no prompt was built for this scene, or there is no aspect ratio, neither given nor saved.
             KeyError: If the client of one of its characters is not given.
-            FileNotFoundError: If a character has no such reference image.
+            FileNotFoundError: If a character has no such reference image, or an extra is missing.
         """
         file_name = self._file_name(name)
         metadata = saved_prompt(self.image_dir, file_name)
@@ -117,7 +135,8 @@ class SceneClient:
         urls = [url for (client, _), views in zip(looks, paths)
                 for url in client.web_client.upload_to_postimages(*views)]
         web_client = ImageWebAPIClient(looks[0][0].postimage_gallery, self.image_dir, self.resolution)
-        return generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, urls)
+        images = urls + metadata.get("extras", [])  # web_client uploads the local ones
+        return generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, images)
 
     @staticmethod
     def _file_name(name: str) -> str:

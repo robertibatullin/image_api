@@ -93,7 +93,8 @@ class ReferenceImageClient:
         Args:
             tag:         The name of this look.
             description: Without ``sources``, the character in this look.  With them, only what the attached images
-                         don't show, e.g. ``wearing a white dress``; ``""`` if they show everything.
+                         don't show, worded to follow "The same woman as in the attached photo", e.g.
+                         ``wearing a white dress``; ``""`` if they show everything.
             sources:     The looks whose front views to attach, and what to retain from each:
                          ``{"red dress": ["clothing"], "white dress": ["hairstyle"]}``.  The face and the body
                          proportions are always retained from the first one, its list may be empty.  ``{}`` for the
@@ -114,13 +115,19 @@ class ReferenceImageClient:
             sources = saved.get("sources", {})
         if not (description or sources):
             raise ValueError(f"Describe {self.name} in '{tag}': there is no source to take the character from.")
-        prompt = f"Full-length photo: {description}. " if description else "Full-length photo. "
+        if sources:
+            person = {"female": "woman", "male": "man"}.get(self.gender, f"{self.gender} character")
+            photos = "photo" if len(sources) == 1 else "photos"
+            prompt = f"Full-length photo: The same {person} as in the attached {photos}"
+            prompt += f" {description}. " if description else ". "
+        else:
+            prompt = f"Full-length photo: {description}. "
         for number, (source_tag, retain) in enumerate(sources.items(), start=1):
             if number == 1:
                 retain = ["face", "body proportions", *retain]
             elif not retain:
                 raise ValueError(f"Nothing to retain from '{source_tag}': name it or leave the source out.")
-            photo = "the attached photo" if len(sources) == 1 else f"attached image {number}"
+            photo = "the attached photo" if len(sources) == 1 else f"attached photo {number}"
             prompt += f"The {join(retain)} should look exactly the same as in {photo}. "
         return self._save_prompt("front", tag, prompt, sources, description=description)
 

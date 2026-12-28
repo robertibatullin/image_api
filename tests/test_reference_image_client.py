@@ -105,19 +105,28 @@ def test_new_look_from_one_source(jane, calls):
             in calls[1]["prompt"])
 
 
+@pytest.mark.parametrize("gender, person", [("female", "woman"), ("male", "man"), ("robot", "robot character")])
+def test_derived_look_names_the_person(jane, gender, person):
+    jane.gender = gender
+    prompt = jane.front_ref_prompt("cafe", "sitting in a cafe", sources={"red dress": []})
+    assert prompt.startswith(f"Full-length photo: The same {person} as in the attached photo sitting in a cafe. ")
+
+
 def test_new_look_from_several_sources(jane, calls):
-    jane.front_ref_prompt("white dress", "woman in a white dress", sources={"red dress": []})
+    jane.front_ref_prompt("white dress", "wearing a white dress", sources={"red dress": []})
     accept(jane.generate_ref("white dress", "front"), "jane_white_dress_front.png")
-    jane.front_ref_prompt("cafe", "woman in a cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
+    jane.front_ref_prompt("cafe", "in a cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
     jane.generate_ref("cafe", "front")
+    assert calls[2]["prompt"].startswith("Full-length photo: The same woman as in the attached photos in a cafe. ")
     assert names(calls[2]["images"]) == ["jane_white_dress_front.png", "jane_red_dress_front.png"]
-    assert ("The face, body proportions and hairstyle should look exactly the same as in attached image 1. "
-            "The clothing should look exactly the same as in attached image 2." in calls[2]["prompt"])
+    assert ("The face, body proportions and hairstyle should look exactly the same as in attached photo 1. "
+            "The clothing should look exactly the same as in attached photo 2." in calls[2]["prompt"])
 
 
 def test_new_look_without_description(jane, calls, tmp_path):
     prompt = jane.front_ref_prompt("copy", sources={"red dress": ["clothing"]})
-    assert prompt.startswith("Full-length photo. The face, body proportions and clothing should look exactly")
+    assert prompt.startswith("Full-length photo: The same woman as in the attached photo. "
+                             "The face, body proportions and clothing should look exactly")
     assert metadata(tmp_path / "jane")["jane_copy_front.png"]["description"] is None
     jane.generate_ref("copy", "front")
     assert calls[1]["prompt"] == prompt
@@ -171,8 +180,8 @@ def test_scene(jane, calls, tmp_path):
                                "https://jane-gallery/jane_red_dress_back.png",
                                "https://bob-gallery/bob_suit_front.png"]
     assert "Photo of Jane and Bob: Jane and Bob in a cafe." in prompt
-    assert "image 1 (front view) and image 2 (back view, hair in ponytail)." in prompt
-    assert "attached image 3 (front view)." in prompt
+    assert "photo 1 (front view) and photo 2 (back view, hair in ponytail)." in prompt
+    assert "attached photo 3 (front view)." in prompt
     assert "blonde" not in prompt and "man in a suit" not in prompt  # the images show the characters
     assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
     saved = metadata(scenes)["night_cafe.png"]
@@ -196,7 +205,7 @@ def test_metadata_built_from_file_names(calls, tmp_path):
         {jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "in a cafe")
 
     assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
-    assert "attached image 1 (front view)." in prompt
+    assert "attached photo 1 (front view)." in prompt
 
 
 def test_front_prompt_is_rebuilt_from_metadata(jane):
@@ -231,3 +240,27 @@ def test_scene_is_rebuilt_from_metadata(jane, calls, tmp_path):
     assert scenes.scene_prompt(characters, "cafe") == prompt
     scenes.generate_scene(characters, "cafe")
     assert (calls[-1]["aspect_ratio"], calls[-1]["model"]) == ("16:9", "nano-banana-pro")
+
+
+def test_scene_with_extras(jane, calls, tmp_path):
+    room = str(tmp_path / "room.png")
+    Image.new("RGB", (1, 1)).save(room)
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    characters = {jane: {"tag": "red dress", "views": ["front"]}}
+    prompt = scenes.scene_prompt(characters, "cafe", "reading in the room shown in photo 2", extras=[room])
+    assert "Take only the characters from the attached photo 1, not" in prompt
+    assert scenes.scene_prompt(characters, "cafe") == prompt  # the extras are taken from metadata
+    scenes.generate_scene(characters, "cafe", "16:9")
+    assert calls[-1]["prompt"] == prompt
+    assert calls[-1]["images"] == ["https://jane-gallery/jane_red_dress_front.png", room]
+
+    assert "attached photo, not" in scenes.scene_prompt(characters, "cafe", extras=[])
+    scenes.generate_scene(characters, "cafe")
+    assert names(calls[-1]["images"]) == ["jane_red_dress_front.png"]
+
+
+def test_missing_extra_saves_nothing(jane, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    with pytest.raises(FileNotFoundError, match="room.png"):
+        scenes.scene_prompt({jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "reading", extras=["room.png"])
+    assert not (tmp_path / "scenes" / "metadata.json").exists()
