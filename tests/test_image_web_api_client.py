@@ -40,6 +40,10 @@ class Web:
         self.statuses = ["processing", "completed"]
         self.create_status_code = 200
         self.result_format = "PNG"
+        self.dead_urls = set()
+
+    def head(self, url, **kwargs):
+        return Response(status_code=404 if url in self.dead_urls else 200)
 
     def post(self, url, data=None, json=None, **kwargs):
         self.posts.append((url, data or json))
@@ -63,6 +67,7 @@ def web(monkeypatch):
     web = Web()
     monkeypatch.setattr(web_api.requests, "post", web.post)
     monkeypatch.setattr(web_api.requests, "get", web.get)
+    monkeypatch.setattr(web_api.requests, "head", web.head)
     monkeypatch.setattr(web_api.keyring, "get_password", lambda service, user: KEYS[service])
     monkeypatch.setattr(web_api.time, "sleep", lambda seconds: None)
     return web
@@ -111,6 +116,16 @@ def test_unchanged_image_is_uploaded_once(web, client, tmp_path):
     path = image_file(tmp_path, "red_dress")
     assert client.upload_to_postimages(path) == client.upload_to_postimages(path)
     assert len(web.posts) == 1
+
+
+@pytest.mark.parametrize("size", [(1, 1), (2, 2)])  # unchanged and changed since the upload
+def test_dead_link_is_uploaded_again(web, client, tmp_path, monkeypatch, size):
+    path = image_file(tmp_path, "a")
+    web.dead_urls.update(client.upload_to_postimages(path))
+    Image.new("RGB", size).save(path)
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked about a dead link"))
+    client.upload_to_postimages(path)
+    assert len(web.posts) == 2
 
 
 def test_same_name_in_another_gallery_is_uploaded(web, client, tmp_path):

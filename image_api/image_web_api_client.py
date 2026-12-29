@@ -94,9 +94,10 @@ class ImageWebAPIClient:
         """Upload images to ``postimages_gallery`` and return their direct URLs.
 
         The API cannot list a gallery, so the uploads are recorded in ``UPLOADS_FILE`` in ``destination_dir``.  An
-        unchanged file is not uploaded again.  If another image of the same name was uploaded before, you are asked
-        whether to replace it or to use its URL.  The client cannot delete either (the delete link in the
-        API's answer is a 404, as of December 2026): a replaced image stays until you delete it on the website.  If you delete one that is still in use, delete its record too.
+        unchanged file is not uploaded again, unless its URL answers 404 by now.  If
+        another image of the same name was uploaded before, you are asked whether to replace it or to use its URL.
+        The client cannot delete either (the delete link in the API's answer is a 404, as of December 2026): a
+        replaced image stays until you delete it on the website.
 
         postimages may scale the image behind the direct URL down.  Measured in December 2026: a landscape image
         to 1280 px of width, a portrait or square one to 800 px of height.
@@ -123,6 +124,9 @@ class ImageWebAPIClient:
             sha256 = hashlib.sha256(content).hexdigest()
             gallery_name = name.replace("_", "-")  # postimages renames the images so
             uploaded = uploads.get(gallery_name)
+            if uploaded and requests.head(uploaded["url"], timeout=60).status_code == 404:
+                print(f"No image at {uploaded['url']} any more.")
+                uploaded = None
             if uploaded and (uploaded["sha256"] == sha256 or not self._confirm_replacing(path, uploaded["url"])):
                 print(f"Using the uploaded image for {path}: {uploaded['url']}")
                 urls.append(uploaded["url"])

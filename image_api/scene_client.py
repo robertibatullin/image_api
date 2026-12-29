@@ -104,13 +104,17 @@ class SceneClient:
                 details = f", {metadata['details']}" if metadata.get("details") else ""
                 views.append(f"image {number} ({view} view{details})")
             sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(views)}.")
-        sentences.append(f"{description}.")
+        sentences.append(f"{description[:1].upper()}{description[1:]}.")
 
         images = "image" if number == 1 else "images"
         if extras:  # only the characters' images, not the extras
             images += " " + join([str(n) for n in range(1, number + 1)])
-        sentences.append(f"Take only the characters from the attached {images}, not their poses or the white backdrop.")
-        sentences.append("Keep the face, body proportions and overall look of each character exactly the same.")
+        if len(characters) > 1:
+            sentences.append(f"Take only the characters from the attached {images}, not their poses or the white backdrop.")
+            sentences.append("Keep the face, body proportions and overall look of each character exactly the same.")
+        else:
+            sentences.append(f"Take only the character from the attached {images}, not the pose or the white backdrop.")
+            sentences.append("Keep the face, body proportions and overall look of the character exactly the same.")
         prompt = frame(" ".join(sentences), image_genre, image_era)
         save_prompt(self.image_dir, file_name, {
             "description": description, "characters": {client.name: look for client, look in characters.items()},

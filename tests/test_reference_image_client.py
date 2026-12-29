@@ -249,7 +249,7 @@ def test_scene_with_extras(jane, calls, tmp_path):
     scenes = SceneClient(str(tmp_path / "scenes"))
     characters = {jane: {"tag": "red dress", "views": ["front"]}}
     prompt = scenes.scene_prompt(characters, "cafe", "reading in the room shown in image 2", extras=[room])
-    assert "Take only the characters from the attached image 1, not" in prompt
+    assert "Take only the character from the attached image 1, not" in prompt
     assert scenes.scene_prompt(characters, "cafe") == prompt  # the extras are taken from metadata
     scenes.generate_scene(characters, "cafe", "16:9")
     assert calls[-1]["prompt"] == prompt
