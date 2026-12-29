@@ -4,6 +4,7 @@ Usage
 -----
 ::
 
+    from image_api.helpers import accept
     from image_api.reference_image_client import ReferenceImageClient
     from image_api.scene_client import SceneClient
 
@@ -13,8 +14,8 @@ Usage
     characters = {jane: {"tag": "red dress", "views": ["front", "back"]}}
     scenes.scene_prompt(characters, name="night cafe",
                         description="Jane sits in a cafe at night, her back reflected in the window")
-    scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
-    # Like it?  Rename the file to night_cafe.png, else run the cell again.
+    scene = scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
+    accept(scene)  # if you like it: renames the file to night_cafe.png.  Else generate it again.
 
 ``extras`` are attached after the images of the characters.  Say what they are in ``description``, by their numbers::
 
@@ -99,10 +100,9 @@ class SceneClient:
         for client, look in characters.items():
             views = []
             for view in look["views"]:
-                metadata = client.reference(look["tag"], view)[1]
+                client.reference(look["tag"], view)  # raises if missing
                 number += 1
-                details = f", {metadata['details']}" if metadata.get("details") else ""
-                views.append(f"image {number} ({view} view{details})")
+                views.append(f"image {number} ({view})")
             sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(views)}.")
         sentences.append(f"{description[:1].upper()}{description[1:]}.")
 

@@ -10,7 +10,7 @@ The files must be named as ``ReferenceImageClient`` names them: ``<name>_<tag>_<
 tag may contain underscores and the view is one of ``POSES``.  Any other file is reported and left out.
 
 Only what the name tells is saved: name, tag and view.  Images that are in the metadata already keep their
-description.  You may add ``details`` to any view by hand: ``SceneClient.scene_prompt`` puts them into its prompt.
+description.
 """
 
 import argparse

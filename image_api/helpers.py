@@ -7,6 +7,7 @@ import os
 from typing import TYPE_CHECKING
 
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
 if TYPE_CHECKING:  # only for the annotations: image_web_api_client imports this module
     from image_api.image_web_api_client import ImageWebAPIClient
@@ -14,6 +15,9 @@ if TYPE_CHECKING:  # only for the annotations: image_web_api_client imports this
 DEFAULT_MODEL = "nano-banana-3"
 
 METADATA_FILE = "metadata.json"
+
+FIXED_NAME = "fixed_name"
+"""The text field of a generated PNG that ``accept`` takes its new name from."""
 
 
 def load_json(path: str) -> dict:
@@ -62,13 +66,18 @@ def generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, mode
              images: list[str]) -> Image.Image:
     """Generate an image from the prompt in ``metadata`` and save what it was made from.
 
-    Without ``model``, the one in ``metadata`` is used, or ``DEFAULT_MODEL``.
+    Without ``model``, the one in ``metadata`` is used, or ``DEFAULT_MODEL``.  ``file_name`` is written into the image
+    file, for ``accept``.
     """
     model = model or metadata.get("model", DEFAULT_MODEL)
     image = web_client.get_image_nanobanana(model, metadata["prompt"], aspect_ratio, images=images)
+    info = PngInfo()
+    info.add_text(FIXED_NAME, file_name)
+    image.save(image.filename, "PNG", pnginfo=info)
+    image.info[FIXED_NAME] = file_name
     save_metadata(web_client.destination_dir, file_name,
                   {**metadata, "model": model, "generated_as": os.path.basename(image.filename)})
-    print(f"If you like the image, rename it to {file_name}")
+    print(f"If you like the image, accept it or rename it to {file_name}")
     return image
 
 
@@ -77,6 +86,16 @@ def join(items: list[str]) -> str:
     return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
 
 
-def accept(image, file_name):
-    """Give an image you like its fixed name, replacing an earlier one."""
-    os.replace(image.filename, os.path.join(os.path.dirname(image.filename), file_name))
+def accept(image: Image.Image) -> None:
+    """Give an image you like its fixed name, replacing an earlier one.
+
+    Args:
+        image: As returned by ``generate``, or its file opened again with ``Image.open``.
+
+    Raises:
+        ValueError: If the image file does not tell its fixed name.
+    """
+    if FIXED_NAME not in image.info:
+        raise ValueError(f"{image.filename} does not tell its fixed name: rename it by hand.")
+    image.load()  # closes the file, which Windows can't rename while it is open
+    os.replace(image.filename, os.path.join(os.path.dirname(image.filename), image.info[FIXED_NAME]))

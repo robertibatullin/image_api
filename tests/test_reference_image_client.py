@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from image_api.build_reference_metadata import build_metadata
+from image_api.helpers import accept
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_image_client import ReferenceImageClient
 from image_api.scene_client import SceneClient
@@ -41,12 +42,8 @@ def jane(calls, tmp_path):
     """Jane with an accepted front view in the red dress."""
     jane = make_client(tmp_path, "Jane", "female")
     jane.front_ref_prompt("red dress", "30-years old blonde woman in a red dress")
-    accept(jane.generate_ref("red dress", "front"), "jane_red_dress_front.png")
+    accept(jane.generate_ref("red dress", "front"))
     return jane
-
-
-def accept(image, file_name: str) -> None:
-    os.rename(image.filename, os.path.join(os.path.dirname(image.filename), file_name))
 
 
 def metadata(directory) -> dict:
@@ -114,7 +111,7 @@ def test_derived_look_names_the_person(jane, gender, person):
 
 def test_new_look_from_several_sources(jane, calls):
     jane.front_ref_prompt("white dress", "wearing a white dress", sources={"red dress": []})
-    accept(jane.generate_ref("white dress", "front"), "jane_white_dress_front.png")
+    accept(jane.generate_ref("white dress", "front"))
     jane.front_ref_prompt("cafe", "in a cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
     jane.generate_ref("cafe", "front")
     assert calls[2]["prompt"].startswith("Full-length photo: The same woman as in the attached photos in a cafe. ")
@@ -158,12 +155,47 @@ def test_image_not_renamed(calls, tmp_path):
         bob.back_ref_prompt("suit")
 
 
+def test_accept_takes_any_attempt_opened_again(jane, tmp_path):
+    older = jane.generate_ref("red dress", "front").filename
+    jane.generate_ref("red dress", "front")
+    jane.front_ref_prompt("red dress", "woman in a red dress with a belt")
+    accept(Image.open(older))  # the file itself tells its fixed name
+    assert sorted(os.listdir(tmp_path / "jane")) == ["jane_red_dress_front.png", "metadata.json", "task-3.png"]
+
+
+def test_accept_scene(jane, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    characters = {jane: {"tag": "red dress", "views": ["front"]}}
+    scenes.scene_prompt(characters, "night cafe", "in a cafe")
+    accept(scenes.generate_scene(characters, "night cafe", "16:9"))
+    assert sorted(os.listdir(tmp_path / "scenes")) == ["metadata.json", "night_cafe.png"]
+
+
+def test_renaming_by_hand(jane, tmp_path):
+    image = jane.generate_ref("red dress", "front")
+    os.replace(image.filename, tmp_path / "jane" / "jane_red_dress_front.png")
+    jane.back_ref_prompt("red dress")
+
+
+def test_accept_needs_the_fixed_name(tmp_path):
+    Image.new("RGB", (1, 1)).save(tmp_path / "other.png")
+    with pytest.raises(ValueError, match="rename it by hand"):
+        accept(Image.open(tmp_path / "other.png"))
+
+
+def test_scene_needs_the_reference_images(jane, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    with pytest.raises(FileNotFoundError, match="jane_red_dress_back.png"):
+        scenes.scene_prompt({jane: {"tag": "red dress", "views": ["front", "back"]}}, "cafe", "in a cafe")
+    assert not (tmp_path / "scenes" / "metadata.json").exists()
+
+
 def test_scene(jane, calls, tmp_path):
     jane.back_ref_prompt("red dress", details="hair in ponytail")
-    accept(jane.generate_ref("red dress", "back"), "jane_red_dress_back.png")
+    accept(jane.generate_ref("red dress", "back"))
     bob = make_client(tmp_path, "Bob", "male")
     bob.front_ref_prompt("suit", "man in a suit")
-    accept(bob.generate_ref("suit", "front"), "bob_suit_front.png")
+    accept(bob.generate_ref("suit", "front"))
     scenes = tmp_path / "scenes"
 
     client = SceneClient(str(scenes))
@@ -180,9 +212,10 @@ def test_scene(jane, calls, tmp_path):
                                "https://jane-gallery/jane_red_dress_back.png",
                                "https://bob-gallery/bob_suit_front.png"]
     assert prompt.startswith("Photo: Jane is the female character shown in the attached image 1")
-    assert "(back view, hair in ponytail). Bob is" in prompt and ". Jane and Bob in a cafe. Take only" in prompt
-    assert "image 1 (front view) and image 2 (back view, hair in ponytail)." in prompt
-    assert "attached image 3 (front view)." in prompt
+    assert ". Bob is" in prompt and ". Jane and Bob in a cafe. Take only" in prompt
+    assert "image 1 (front) and image 2 (back)." in prompt
+    assert "attached image 3 (front)." in prompt
+    assert "ponytail" not in prompt  # details are for the reference views only
     assert "blonde" not in prompt and "man in a suit" not in prompt  # the images show the characters
     assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
     saved = metadata(scenes)["night_cafe.png"]
@@ -206,7 +239,7 @@ def test_metadata_built_from_file_names(calls, tmp_path):
         {jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "in a cafe")
 
     assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
-    assert "attached image 1 (front view)." in prompt
+    assert "attached image 1 (front)." in prompt
 
 
 def test_front_prompt_is_rebuilt_from_metadata(jane):

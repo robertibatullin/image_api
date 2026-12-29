@@ -4,17 +4,17 @@ Usage
 -----
 ::
 
+    from image_api.helpers import accept
     from image_api.reference_image_client import ReferenceImageClient
 
     jane = ReferenceImageClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
     prompt = jane.front_ref_prompt(tag="red dress", description="30-years old blonde woman in a red dress")
     print(prompt)
     # Edit "prompt" in ./jane/metadata.json if needed, then send it:
-    jane.generate_ref("red dress", "front", model="nano-banana-3")
-    # Like it?  Rename the file to jane_red_dress_front.png, else run the cell again.
+    front = jane.generate_ref("red dress", "front", model="nano-banana-3")
+    accept(front)  # if you like it: renames the file to jane_red_dress_front.png.  Else generate it again.
     jane.back_ref_prompt(tag="red dress", details="hair in ponytail")
-    jane.generate_ref("red dress", "back")
-    # Rename to jane_red_dress_back.png.
+    accept(jane.generate_ref("red dress", "back"))
 
     # The same woman in another look, made from one or several of her looks:
     jane.front_ref_prompt(tag="cafe", description="sitting at a cafe table",
