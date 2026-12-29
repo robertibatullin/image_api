@@ -1,4 +1,4 @@
-"""Build the metadata of existing reference images from their file names, so that ReferenceImageClient can use them.
+"""Build the metadata of existing reference images from their file names, so that CharacterReferenceClient can use them.
 
 Usage
 -----
@@ -6,7 +6,7 @@ Usage
 
     python -m image_api.build_reference_metadata ./jane
 
-The files must be named as ``ReferenceImageClient`` names them: ``<name>_<tag>_<view>.png``, in lower case, where the
+The files must be named as ``CharacterReferenceClient`` names them: ``<name>_<tag>_<view>.png``, in lower case, where the
 tag may contain underscores and the view is one of ``POSES``.  Any other file is reported and left out.
 
 Only what the name tells is saved: name, tag and view.  Images that are in the metadata already keep their
@@ -19,7 +19,7 @@ import re
 
 from image_api.helpers import METADATA_FILE, load_json, save_json
 from image_api.image_web_api_client import UPLOADS_FILE
-from image_api.reference_image_client import POSES
+from image_api.character_reference_client import POSES
 
 FILE_NAME = re.compile(rf"([^_\s]+)_([^_\s]+(?:_[^_\s]+)*)_({'|'.join(POSES)})\.png")
 

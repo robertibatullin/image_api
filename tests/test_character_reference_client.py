@@ -1,4 +1,4 @@
-"""ReferenceImageClient and SceneClient with the image generation and the uploads faked."""
+"""CharacterReferenceClient and SceneClient with the image generation and the uploads faked."""
 
 import json
 import os
@@ -9,7 +9,7 @@ from PIL import Image
 from image_api.build_reference_metadata import build_metadata
 from image_api.helpers import accept
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.reference_image_client import ReferenceImageClient
+from image_api.character_reference_client import CharacterReferenceClient
 from image_api.scene_client import SceneClient
 
 
@@ -33,8 +33,8 @@ def calls(monkeypatch):
     return calls
 
 
-def make_client(tmp_path, name: str, gender: str) -> ReferenceImageClient:
-    return ReferenceImageClient(name, gender, str(tmp_path / name.lower()), f"{name.lower()}-gallery")
+def make_client(tmp_path, name: str, gender: str) -> CharacterReferenceClient:
+    return CharacterReferenceClient(name, gender, str(tmp_path / name.lower()), f"{name.lower()}-gallery")
 
 
 @pytest.fixture

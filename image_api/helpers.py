@@ -1,4 +1,4 @@
-"""What ``ReferenceImageClient`` and ``SceneClient`` share: the metadata of the images and the generation from it."""
+"""What ``CharacterReferenceClient`` and ``SceneClient`` share: the metadata of the images and the generation from it."""
 
 from __future__ import annotations
 
