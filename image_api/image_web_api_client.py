@@ -37,7 +37,6 @@ Anyone who has the direct URL can open an uploaded image.
 import base64
 import hashlib
 import io
-import json
 import os
 import time
 from dataclasses import dataclass
@@ -46,6 +45,8 @@ from xml.etree import ElementTree
 import keyring
 import requests
 from PIL import Image
+
+from image_api.helpers import load_json, save_json
 
 BASE_URL = "https://nanobanana.io/api/v1"
 
@@ -73,21 +74,6 @@ constants are the ones its open-source clients send, not secrets of an account."
 
 UPLOADS_FILE = "postimages_uploads.json"
 """The record of the uploaded images: gallery -> image name -> the file's hash and direct URL."""
-
-
-def load_json(path: str) -> dict:
-    """The dictionary saved in the file ``path``, empty if there is no such file."""
-    if not os.path.exists(path):
-        return {}
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def save_json(path: str, data: dict) -> None:
-    """Save ``data`` to the file ``path``, making its directory if missing."""
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
 
 
 @dataclass

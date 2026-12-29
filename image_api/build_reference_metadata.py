@@ -17,8 +17,8 @@ import argparse
 import os
 import re
 
-from image_api.helpers import METADATA_FILE
-from image_api.image_web_api_client import UPLOADS_FILE, load_json, save_json
+from image_api.helpers import METADATA_FILE, load_json, save_json
+from image_api.image_web_api_client import UPLOADS_FILE
 from image_api.reference_image_client import POSES
 
 FILE_NAME = re.compile(rf"([^_\s]+)_([^_\s]+(?:_[^_\s]+)*)_({'|'.join(POSES)})\.png")

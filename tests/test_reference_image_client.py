@@ -179,9 +179,10 @@ def test_scene(jane, calls, tmp_path):
     assert scene["images"] == ["https://jane-gallery/jane_red_dress_front.png",  # as numbered in the prompt
                                "https://jane-gallery/jane_red_dress_back.png",
                                "https://bob-gallery/bob_suit_front.png"]
-    assert "Photo of Jane and Bob: Jane and Bob in a cafe." in prompt
-    assert "photo 1 (front view) and photo 2 (back view, hair in ponytail)." in prompt
-    assert "attached photo 3 (front view)." in prompt
+    assert prompt.startswith("Photo: Jane is the female character shown in the attached image 1")
+    assert "(back view, hair in ponytail). Bob is" in prompt and ". Jane and Bob in a cafe. Take only" in prompt
+    assert "image 1 (front view) and image 2 (back view, hair in ponytail)." in prompt
+    assert "attached image 3 (front view)." in prompt
     assert "blonde" not in prompt and "man in a suit" not in prompt  # the images show the characters
     assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
     saved = metadata(scenes)["night_cafe.png"]
@@ -205,7 +206,7 @@ def test_metadata_built_from_file_names(calls, tmp_path):
         {jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "in a cafe")
 
     assert names(calls[0]["images"]) == ["jane_red_dress_front.png"]
-    assert "attached photo 1 (front view)." in prompt
+    assert "attached image 1 (front view)." in prompt
 
 
 def test_front_prompt_is_rebuilt_from_metadata(jane):
@@ -247,14 +248,14 @@ def test_scene_with_extras(jane, calls, tmp_path):
     Image.new("RGB", (1, 1)).save(room)
     scenes = SceneClient(str(tmp_path / "scenes"))
     characters = {jane: {"tag": "red dress", "views": ["front"]}}
-    prompt = scenes.scene_prompt(characters, "cafe", "reading in the room shown in photo 2", extras=[room])
-    assert "Take only the characters from the attached photo 1, not" in prompt
+    prompt = scenes.scene_prompt(characters, "cafe", "reading in the room shown in image 2", extras=[room])
+    assert "Take only the characters from the attached image 1, not" in prompt
     assert scenes.scene_prompt(characters, "cafe") == prompt  # the extras are taken from metadata
     scenes.generate_scene(characters, "cafe", "16:9")
     assert calls[-1]["prompt"] == prompt
     assert calls[-1]["images"] == ["https://jane-gallery/jane_red_dress_front.png", room]
 
-    assert "attached photo, not" in scenes.scene_prompt(characters, "cafe", extras=[])
+    assert "attached image, not" in scenes.scene_prompt(characters, "cafe", extras=[])
     scenes.generate_scene(characters, "cafe")
     assert names(calls[-1]["images"]) == ["jane_red_dress_front.png"]
 
@@ -264,3 +265,15 @@ def test_missing_extra_saves_nothing(jane, tmp_path):
     with pytest.raises(FileNotFoundError, match="room.png"):
         scenes.scene_prompt({jane: {"tag": "red dress", "views": ["front"]}}, "cafe", "reading", extras=["room.png"])
     assert not (tmp_path / "scenes" / "metadata.json").exists()
+
+def test_scene_genre_and_era(jane, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    characters = {jane: {"tag": "red dress", "views": ["front"]}}
+    prompt = scenes.scene_prompt(characters, "cafe", "in a cafe", image_genre="movie still", image_era="1940s")
+    assert prompt.startswith("1940s movie still: Jane is")
+    assert prompt.endswith("Black and white film noir still, hard low-key lighting, deep shadows.")
+    assert scenes.scene_prompt(characters, "cafe") == prompt  # taken from metadata
+    assert scenes.scene_prompt(characters, "cafe", image_era="-").startswith("Movie still: ")
+    with pytest.raises(ValueError, match="image_genre"):
+        scenes.scene_prompt(characters, "cafe", image_genre="cartoon")
+    assert metadata(tmp_path / "scenes")["cafe.png"]["image_genre"] == "movie still"

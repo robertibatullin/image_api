@@ -45,7 +45,13 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 
-from image_api.helpers import METADATA_FILE, generate, join, load_metadata, save_prompt, saved_prompt
+from image_api.helpers import (
+    generate,
+    join,
+    load_metadata,
+    save_prompt,
+    saved_prompt,
+)
 from image_api.image_web_api_client import ImageWebAPIClient
 
 REFERENCE_ASPECT_RATIO = "9:16"
@@ -190,7 +196,7 @@ class ReferenceImageClient:
         prompt = (f"Full-length photo: {view} view of the same {self.gender} character as in the attached front view "
                   "photo. Body proportions, hair, clothing and everything else should be consistent with it. ")
         if details:
-            prompt += f"Details: {details}. "
+            prompt += f"{details}. "
         return self._save_prompt(view, tag, prompt, {tag: []}, details=details)
 
     def _save_prompt(self, view: str, tag: str, prompt: str, sources: dict[str, list[str]], **metadata) -> str:

@@ -1,14 +1,34 @@
 """What ``ReferenceImageClient`` and ``SceneClient`` share: the metadata of the images and the generation from it."""
 
+from __future__ import annotations
+
+import json
 import os
+from typing import TYPE_CHECKING
 
 from PIL import Image
 
-from image_api.image_web_api_client import ImageWebAPIClient, load_json, save_json
+if TYPE_CHECKING:  # only for the annotations: image_web_api_client imports this module
+    from image_api.image_web_api_client import ImageWebAPIClient
 
 DEFAULT_MODEL = "nano-banana-3"
 
 METADATA_FILE = "metadata.json"
+
+
+def load_json(path: str) -> dict:
+    """The dictionary saved in the file ``path``, empty if there is no such file."""
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_json(path: str, data: dict) -> None:
+    """Save ``data`` to the file ``path``, making its directory if missing."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
 
 
 def save_metadata(image_dir: str, file_name: str, metadata: dict) -> None:
@@ -55,3 +75,8 @@ def generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, mode
 def join(items: list[str]) -> str:
     """``a``, ``a and b``, ``a, b and c``."""
     return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
+def accept(image, file_name):
+    """Give an image you like its fixed name, replacing an earlier one."""
+    os.replace(image.filename, os.path.join(os.path.dirname(image.filename), file_name))
