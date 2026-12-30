@@ -21,11 +21,15 @@ Usage
     room.ref_prompt("night", "north", description="the lamps are lit", sources={"day": ["north"]})
     accept(room.generate_ref("night", "north", aspect_ratio="16:9"))
 
+    # A real photo, or any other image made elsewhere, as a reference:
+    room.add_ref("./photos/IMG_1234.jpg", "day", "south")  # saved as living room_day_south.png
+
 The tag tells the time.  The tags and the views have any names you like.  A name like ``north`` hardly tells the model where to look: say in
 ``description`` what is ahead, on the left and on the right.  Four views, each facing a wall, show the whole room, and
 neighbouring ones have walls in common, which keeps them consistent.
 
-Your own photo will do as well: save it as ``./living room/living room_day_north.png`` or ``.jpg``, it needs no metadata.
+A photo that you save as ``./living room/living room_day_north.png`` or ``.jpg`` by hand will do as well, without
+metadata.
 
 The prompts and the metadata work as those of the characters, see ``character_reference_client``; the fixed name of an
 image is ``<name>_<tag>_<view>.png``.  For scenes in the room, see ``scene_client``.
@@ -126,6 +130,24 @@ class RoomReferenceClient(ReferenceClientBase):
         images = [self.reference(source_tag, source_view)
                   for source_tag, views in metadata["sources"].items() for source_view in views]
         return self._generate_photo(file_name, metadata, aspect_ratio, model, images)
+
+    def add_ref(self, image_path: str, tag: str, view: str) -> str:
+        """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
+
+        A PNG copy is saved in ``image_dir`` under its fixed name, replacing an earlier image and its metadata.
+
+        Args:
+            image_path: The image file.
+            tag:        The time.
+            view:       Any name of the view.
+
+        Returns:
+            The path of the reference.
+
+        Raises:
+            FileNotFoundError: If there is no file at ``image_path``.
+        """
+        return self._add_image(image_path, self._file_name(tag, view), {"name": self.name, "tag": tag, "view": view})
 
     def reference(self, tag: str, view: str) -> str:
         """The path of the image of a view: the accepted one, or else your own photo, which may be a JPEG.

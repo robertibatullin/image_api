@@ -3,9 +3,9 @@
 import os
 from abc import ABC, abstractmethod
 
-from PIL import Image
+from PIL import Image, ImageOps
 
-from image_api.helpers import fixed_file_name, generate, old_file_name, warn_old_name
+from image_api.helpers import fixed_file_name, generate, old_file_name, save_metadata, warn_old_name
 from image_api.image_web_api_client import ImageWebAPIClient
 
 
@@ -33,6 +33,10 @@ class ReferenceClientBase(ABC):
         """Generate a view from its saved prompt and its sources.  This is a paid call."""
 
     @abstractmethod
+    def add_ref(self, image_path: str, *args, **kwargs) -> str:
+        """Make a reference of a real photo, or any other image made elsewhere."""
+
+    @abstractmethod
     def reference(self, *args, **kwargs):
         """Find the reference image of a view, or raise ``FileNotFoundError``."""
 
@@ -57,6 +61,15 @@ class ReferenceClientBase(ABC):
         if not path:
             raise FileNotFoundError(f"No image {file_name} of {self.name}: generate and accept it, or save your own "
                                     f"photo as {os.path.join(self.image_dir, file_name)} (or .jpg)")
+        return path
+
+    def _add_image(self, image_path: str, file_name: str, metadata: dict) -> str:
+        """Save a copy of the image at ``image_path`` as ``file_name``, with ``metadata``, and return its path."""
+        path = os.path.join(self.image_dir, file_name)
+        with Image.open(image_path) as image:
+            # Phones save photos lying on their side, with a mark how to turn them, which the model may not see.
+            ImageOps.exif_transpose(image).save(path, "PNG")
+        save_metadata(self.image_dir, file_name, metadata)
         return path
 
     def _generate_photo(self, file_name: str, metadata: dict, aspect_ratio: str | None, model: str | None,

@@ -13,8 +13,11 @@ Usage
     kitchen.ref_prompt("from the window", description="a cupboard next to the door", sources=["from the door"])
     accept(kitchen.generate_ref("from the window", aspect_ratio="4:3"))
 
-The views have any names you like.  Your own photo will do as well: save it as ``./kitchen/kitchen_from the door.png``
-or ``.jpg``, it needs no metadata.
+    # A real photo, or any other image made elsewhere, as a reference:
+    kitchen.add_ref("./photos/IMG_1234.jpg", "from the yard")  # saved as kitchen_from the yard.png
+
+The views have any names you like.  A photo that you save as ``./kitchen/kitchen_from the door.png`` or ``.jpg`` by hand
+will do as well, without metadata.
 
 The prompts and the metadata work as those of the characters, see ``character_reference_client``; the fixed name of an image
 is ``<name>_<view>.png``, e.g. ``kitchen_from the door.png``.  For scenes made from these images, see ``scene_client``.
@@ -97,6 +100,23 @@ class ObjectReferenceClient(ReferenceClientBase):
         metadata = saved_prompt(self.image_dir, file_name)
         images = [self.reference(source) for source in metadata["sources"]]
         return self._generate_photo(file_name, metadata, aspect_ratio, model, images)
+
+    def add_ref(self, image_path: str, view: str) -> str:
+        """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
+
+        A PNG copy is saved in ``image_dir`` under its fixed name, replacing an earlier image and its metadata.
+
+        Args:
+            image_path: The image file.
+            view:       Any name of the view.
+
+        Returns:
+            The path of the reference.
+
+        Raises:
+            FileNotFoundError: If there is no file at ``image_path``.
+        """
+        return self._add_image(image_path, self._file_name(view), {"name": self.name, "view": view})
 
     def reference(self, view: str) -> str:
         """The path of the image of a view: the accepted one, or else your own photo, which may be a JPEG.

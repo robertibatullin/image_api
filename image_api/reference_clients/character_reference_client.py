@@ -21,6 +21,9 @@ Usage
                           sources={"red dress": ["clothing", "shoes"], "white dress": ["hairstyle"]})
     jane.generate_ref("cafe", "front")
 
+    # A real photo, or any other image made elsewhere, as a reference:
+    jane.add_ref("./photos/IMG_1234.jpg", tag="beach", view="front")  # saved as jane_beach_front.png
+
 What you don't pass to a method is taken from the metadata of the image, if it is described there already:
 ``jane.front_ref_prompt("cafe")`` builds the same prompt again.  Pass ``""`` or ``{}`` to drop a saved value.
 
@@ -167,6 +170,26 @@ class CharacterReferenceClient(ReferenceClientBase):
         images = [self.reference(source_tag, "front")[0] for source_tag in metadata["sources"]]
         return generate(self.web_client, file_name, metadata, model, REFERENCE_ASPECT_RATIO, images)
 
+    def add_ref(self, image_path: str, tag: str, view: str) -> str:
+        """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
+
+        A PNG copy is saved in ``image_dir`` under its fixed name, replacing an earlier image and its metadata.
+
+        Args:
+            image_path: The image file.
+            tag:        The look.
+            view:       ``front``, ``back``, ``side`` or any other name.  The other views and looks are made from
+                        ``front`` only, scenes from any view.
+
+        Returns:
+            The path of the reference.
+
+        Raises:
+            FileNotFoundError: If there is no file at ``image_path``.
+        """
+        return self._add_image(image_path, self._file_name(tag, view), {
+            "name": self.name, "gender": self.gender, "tag": tag, "view": view})
+
     def reference(self, tag: str, view: str) -> tuple[str, dict]:
         """The path and the metadata of a reference image.
 
@@ -178,7 +201,8 @@ class CharacterReferenceClient(ReferenceClientBase):
         metadata = load_metadata(self.image_dir, file_name)
         if not metadata or not path:
             raise FileNotFoundError(f"No {view} view of {self.name} in '{tag}': generate it, "
-                                    f"then rename the image you like to {os.path.join(self.image_dir, file_name)}")
+                                    f"then rename the image you like to {os.path.join(self.image_dir, file_name)}, "
+                                    "or add your own with add_ref")
         return path, metadata
 
     def _view_prompt(self, view: str, tag: str, details: str | None) -> str:
