@@ -122,7 +122,7 @@ class ImageWebAPIClient:
             with open(path, "rb") as f:
                 content = f.read()
             sha256 = hashlib.sha256(content).hexdigest()
-            gallery_name = name.replace("_", "-")  # postimages renames the images so
+            gallery_name = name.replace("_", "-").replace(" ", "-")  # postimages renames the images so
             uploaded = uploads.get(gallery_name)
             if uploaded and requests.head(uploaded["url"], timeout=60).status_code == 404:
                 print(f"No image at {uploaded['url']} any more.")
@@ -135,7 +135,7 @@ class ImageWebAPIClient:
             print(f"Uploading image {path} to postimages...")
             # Without optsize=0 every image is resized to 1024 px, small ones are enlarged.
             response = requests.post(POSTIMAGES_UPLOAD_URL, timeout=120, data={
-                "key": api_key, "gallery": self.postimages_gallery, "name": name,
+                "key": api_key, "gallery": self.postimages_gallery, "name": gallery_name,
                 "type": extension.lstrip("."), "image": image, "optsize": "0", **POSTIMAGES_CLIENT_FIELDS})
             response.raise_for_status()
             # A refusal is HTTP 200 too: only the answer's "success" tells.

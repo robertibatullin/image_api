@@ -5,7 +5,7 @@ Usage
 ::
 
     from image_api.helpers import accept
-    from image_api.character_reference_client import CharacterReferenceClient
+    from image_api.reference_clients.character_reference_client import CharacterReferenceClient
     from image_api.scene_client import SceneClient
 
     jane = CharacterReferenceClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
@@ -15,7 +15,7 @@ Usage
     scenes.scene_prompt(characters, name="night cafe",
                         description="Jane sits in a cafe at night, her back reflected in the window")
     scene = scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
-    accept(scene)  # if you like it: renames the file to night_cafe.png.  Else generate it again.
+    accept(scene)  # if you like it: renames the file to night cafe.png.  Else generate it again.
 
 ``objects`` are the things, rooms and buildings with reference images of their own, see ``ObjectReferenceClient``.  Call
 them by their names in ``description``.  For a scene without characters, pass ``{}`` for them::
@@ -24,6 +24,10 @@ them by their names in ``description``.  For a scene without characters, pass ``
     objects = {kitchen: ["from the door", "from the window"]}
     scenes.scene_prompt(characters, name="breakfast", description="Jane has breakfast in the kitchen", objects=objects)
     scenes.generate_scene(characters, name="breakfast", aspect_ratio="16:9", objects=objects)
+
+A room (``RoomReferenceClient``) is an object with a tag, given like the look of a character::
+
+    objects = {living_room: {"tag": "night", "views": ["north"]}, kitchen: ["from the door"]}
 
 ``extras`` are the older way to attach objects, kept for compatibility: plain paths or URLs, attached last.  Say what
 they are in ``description``, by their numbers::
@@ -47,10 +51,20 @@ from dataclasses import dataclass
 from PIL import Image
 
 from image_api.framing import CONTEMPORARY, frame
-from image_api.helpers import generate, join, load_metadata, save_prompt, saved_prompt
+from image_api.helpers import fixed_file_name, generate, join, load_metadata, save_prompt, saved_prompt
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.object_reference_client import ObjectReferenceClient
-from image_api.character_reference_client import CharacterReferenceClient
+from image_api.reference_clients.character_reference_client import CharacterReferenceClient
+from image_api.reference_clients.object_reference_client import ObjectReferenceClient
+from image_api.reference_clients.room_reference_client import RoomReferenceClient
+
+
+def _object_references(client: ObjectReferenceClient | RoomReferenceClient,
+                       look: list[str] | dict) -> list[tuple[str, str]]:
+    """How the prompt calls each view of an object, and its path.  A plain list of views has the empty tag."""
+    if not isinstance(look, dict):
+        look = {"tag": "", "views": look}
+    tags = [look["tag"]] if look["tag"] else []
+    return [(", ".join([*tags, view]), client.reference(*tags, view)) for view in look["views"]]
 
 
 @dataclass
@@ -68,7 +82,8 @@ class SceneClient:
     def scene_prompt(self, characters: dict[CharacterReferenceClient, dict], name: str,
                      description: str | None = None, extras: list[str] | None = None,
                      image_genre: str | None = None, image_era: str | None = None,
-                     objects: dict[ObjectReferenceClient, list[str]] | None = None) -> str:
+                     objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict] | None = None
+                     ) -> str:
         """Build and save the prompt for a scene.
 
         Args:
@@ -84,7 +99,8 @@ class SceneClient:
                          taken from the metadata of the scene, or ``photo``.
             image_era:   ``2010s``, ``1940s``..., or ``-`` for a contemporary image.  If None, taken from the metadata
                          of the scene, or ``-``.
-            objects:     The views to attach for each object: ``{kitchen: ["from the door", "from the window"]}``.
+            objects:     The views to attach for each object: ``{kitchen: ["from the door", "from the window"]}``, for a
+                         room with its tag: ``{living_room: {"tag": "night", "views": ["north"]}}``.
                          They are not taken from the metadata: a scene saved with objects needs them again, or ``{}``
                          to drop them.
 
@@ -97,7 +113,7 @@ class SceneClient:
             FileNotFoundError: If a character or an object has no such reference image, or there is no file at a path
                                in ``extras``.
         """
-        file_name = self._file_name(name)
+        file_name = fixed_file_name(name)
         saved = load_metadata(self.image_dir, file_name)
         if description is None:
             description = saved.get("description")
@@ -126,12 +142,11 @@ class SceneClient:
                 views.append(f"image {number} ({view})")
             sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(views)}.")
         character_images = number
-        for client, object_views in objects.items():
+        for client, look in objects.items():
             views = []
-            for view in object_views:
-                client.reference(view)  # raises if missing
+            for label, _ in _object_references(client, look):  # raises if missing
                 number += 1
-                views.append(f"image {number} ({view})")
+                views.append(f"image {number} ({label})")
             sentences.append(f"{client.name[:1].upper()}{client.name[1:]} is shown in the attached {join(views)}.")
         sentences.append(f"{description[:1].upper()}{description[1:]}.")
 
@@ -149,13 +164,13 @@ class SceneClient:
         prompt =frame(" ".join(sentences), image_genre, image_era)
         save_prompt(self.image_dir, file_name, {
             "description": description, "characters": {client.name: look for client, look in characters.items()},
-            "objects": {client.name: views for client, views in objects.items()},
+            "objects": {client.name: look for client, look in objects.items()},
             "extras": extras, "image_genre": image_genre, "image_era": image_era, "prompt": prompt})
         return prompt
 
     def generate_scene(self, characters: Iterable[CharacterReferenceClient], name: str,
                        aspect_ratio: str | None = None, model: str | None = None,
-                       objects: Iterable[ObjectReferenceClient] = ()) -> Image.Image:
+                       objects: Iterable[ObjectReferenceClient | RoomReferenceClient] = ()) -> Image.Image:
         """Generate a scene from its saved prompt and the images of its characters, objects and extras.  A paid call.
 
         Args:
@@ -176,7 +191,7 @@ class SceneClient:
             KeyError: If the client of one of its characters or objects is not given.
             FileNotFoundError: If a character or an object has no such reference image, or an extra is missing.
         """
-        file_name = self._file_name(name)
+        file_name = fixed_file_name(name)
         metadata = saved_prompt(self.image_dir, file_name)
         aspect_ratio = aspect_ratio or metadata.get("aspect_ratio")
         if not aspect_ratio:
@@ -186,14 +201,10 @@ class SceneClient:
         # In the saved order, which the image numbers in the prompt follow.
         references = [(clients[character], [clients[character].reference(look["tag"], view)[0] for view in look["views"]])
                       for character, look in metadata["characters"].items()]
-        references += [(object_clients[thing], [object_clients[thing].reference(view) for view in views])
-                       for thing, views in metadata.get("objects", {}).items()]
+        references += [(object_clients[thing], [path for _, path in _object_references(object_clients[thing], look)])
+                       for thing, look in metadata.get("objects", {}).items()]
         # Each one's own client uploads its references: it knows which of them are in the gallery already.
         urls = [url for client, paths in references for url in client.web_client.upload_to_postimages(*paths)]
         web_client = ImageWebAPIClient(references[0][0].postimage_gallery, self.image_dir, self.resolution)
         images = urls + metadata.get("extras", [])  # web_client uploads the local ones
         return generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, images)
-
-    @staticmethod
-    def _file_name(name: str) -> str:
-        return "_".join(name.lower().split()) + ".png"

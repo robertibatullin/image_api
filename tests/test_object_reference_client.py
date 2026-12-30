@@ -8,8 +8,9 @@ from PIL import Image
 
 from image_api.helpers import accept
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.object_reference_client import ObjectReferenceClient
-from image_api.character_reference_client import CharacterReferenceClient
+from image_api.reference_clients.object_reference_client import ObjectReferenceClient
+from image_api.reference_clients.room_reference_client import RoomReferenceClient
+from image_api.reference_clients.character_reference_client import CharacterReferenceClient
 from image_api.scene_client import SceneClient
 
 
@@ -37,7 +38,7 @@ def calls(monkeypatch):
 def kitchen(calls, tmp_path):
     """A kitchen with an own photo from the door, which has no metadata."""
     kitchen = ObjectReferenceClient("kitchen", str(tmp_path / "kitchen"), "kitchen-gallery")
-    Image.new("RGB", (1, 1)).save(tmp_path / "kitchen" / "kitchen_from_the_door.jpg")
+    Image.new("RGB", (1, 1)).save(tmp_path / "kitchen" / "kitchen_from the door.jpg")
     return kitchen
 
 
@@ -73,13 +74,13 @@ def test_view_from_own_photo(kitchen, calls):
     assert prompt.startswith("Photo: another view of kitchen shown in the attached photo: from the window. "
                              "A cupboard next to the door. Shapes")
     kitchen.generate_ref("from the window", "4:3")
-    assert [os.path.basename(path) for path in calls[0]["images"]] == ["kitchen_from_the_door.jpg"]
+    assert [os.path.basename(path) for path in calls[0]["images"]] == ["kitchen_from the door.jpg"]
 
 
 def test_errors_save_nothing(kitchen, tmp_path):
     with pytest.raises(ValueError, match="Describe kitchen"):
         kitchen.ref_prompt("top")
-    with pytest.raises(FileNotFoundError, match="kitchen_from_the_window.png"):
+    with pytest.raises(FileNotFoundError, match="kitchen_from the window.png"):
         kitchen.ref_prompt("top", sources=["from the window"])
     assert not (tmp_path / "kitchen" / "metadata.json").exists()
 
@@ -94,8 +95,8 @@ def test_scene_with_objects_and_extras(kitchen, characters, scenes, calls):
     assert "details of kitchen exactly the same." in prompt
     scenes.generate_scene(characters, "breakfast", "16:9", objects=objects)
     assert calls[-1]["prompt"] == prompt
-    assert calls[-1]["images"] == ["https://jane-gallery/jane_red_dress_front.png",  # as numbered in the prompt
-                                   "https://kitchen-gallery/kitchen_from_the_door.jpg", extra]
+    assert calls[-1]["images"] == ["https://jane-gallery/jane_red dress_front.png",  # as numbered in the prompt
+                                   "https://kitchen-gallery/kitchen_from the door.jpg", extra]
 
 
 def test_saved_objects_are_not_dropped_silently(kitchen, characters, scenes):
@@ -114,7 +115,7 @@ def test_scene_saved_before_objects_existed(characters, scenes, calls, tmp_path)
     del saved["cafe.png"]["objects"]
     path.write_text(json.dumps(saved), encoding="utf-8")
     scenes.generate_scene(characters, "cafe", "16:9")
-    assert calls[-1]["images"] == ["https://jane-gallery/jane_red_dress_front.png"]
+    assert calls[-1]["images"] == ["https://jane-gallery/jane_red dress_front.png"]
 
 
 def test_scene_without_characters(kitchen, scenes, calls):
@@ -122,6 +123,28 @@ def test_scene_without_characters(kitchen, scenes, calls):
     prompt = scenes.scene_prompt({}, "empty", "the kitchen at night", objects=objects)
     assert "character" not in prompt
     scenes.generate_scene({}, "empty", "16:9", objects=objects)
-    assert calls[-1]["images"] == ["https://kitchen-gallery/kitchen_from_the_door.jpg"]
+    assert calls[-1]["images"] == ["https://kitchen-gallery/kitchen_from the door.jpg"]
     with pytest.raises(ValueError, match="characters or the objects"):
         scenes.scene_prompt({}, "nothing", "a night")
+
+
+def test_old_photo_name_is_read_with_a_warning(kitchen, tmp_path):
+    photo = tmp_path / "kitchen" / "kitchen_from the door.jpg"
+    photo.rename(tmp_path / "kitchen" / "kitchen_from_the_door.jpg")
+    with pytest.warns(FutureWarning, match="rename it to kitchen_from the door.jpg"):
+        assert os.path.basename(kitchen.reference("from the door")) == "kitchen_from_the_door.jpg"
+
+
+def test_scene_with_a_room_and_an_object(kitchen, characters, scenes, calls, tmp_path):
+    room = RoomReferenceClient("living room", str(tmp_path / "room"), "room-gallery")
+    Image.new("RGB", (1, 1)).save(tmp_path / "room" / "living room_night_north.png")
+    objects = {room: {"tag": "night", "views": ["north"]}, kitchen: ["from the door"]}
+    prompt = scenes.scene_prompt(characters, "evening", "Jane reads", objects=objects)
+    assert ("Living room is shown in the attached image 2 (night, north). "
+            "Kitchen is shown in the attached image 3 (from the door).") in prompt
+    scenes.generate_scene(characters, "evening", "16:9", objects=objects)
+    assert calls[-1]["images"] == ["https://jane-gallery/jane_red dress_front.png",
+                                   "https://room-gallery/living room_night_north.png",
+                                   "https://kitchen-gallery/kitchen_from the door.jpg"]
+    with pytest.raises(FileNotFoundError, match="living room_day_north.png"):
+        scenes.scene_prompt(characters, "morning", "Jane reads", objects={room: {"tag": "day", "views": ["north"]}})

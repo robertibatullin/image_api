@@ -1,9 +1,9 @@
 import warnings
 
-from image_api.character_reference_client import CharacterReferenceClient
 from image_api.framing import frame
 from image_api.helpers import (
     accept,
+    fixed_file_name,
     generate,
     join,
     load_json,
@@ -14,15 +14,23 @@ from image_api.helpers import (
     saved_prompt,
 )
 from image_api.image_web_api_client import ImageWebAPIClient
-from image_api.object_reference_client import ObjectReferenceClient
+from image_api.reference_clients import (
+    CharacterReferenceClient,
+    ObjectReferenceClient,
+    ReferenceClientBase,
+    RoomReferenceClient,
+)
 from image_api.scene_client import SceneClient
 
 __all__ = [
     "CharacterReferenceClient",
     "ImageWebAPIClient",
     "ObjectReferenceClient",
+    "ReferenceClientBase",
+    "RoomReferenceClient",
     "SceneClient",
     "accept",
+    "fixed_file_name",
     "frame",
     "generate",
     "join",

@@ -1,9 +1,11 @@
-"""The old names of CharacterReferenceClient still work, with a warning."""
+"""The old names of the reference clients and their modules still work, with a warning."""
 
+import importlib
 import sys
 
 import pytest
 
+import image_api
 from image_api import CharacterReferenceClient
 
 
@@ -19,3 +21,12 @@ def test_old_module(monkeypatch):
         from image_api.reference_image_client import POSES, ReferenceImageClient
     assert ReferenceImageClient is CharacterReferenceClient
     assert "front" in POSES
+
+
+@pytest.mark.parametrize("module, cls", [("character_reference_client", "CharacterReferenceClient"),
+                                         ("object_reference_client", "ObjectReferenceClient")])
+def test_moved_modules(monkeypatch, module, cls):
+    monkeypatch.delitem(sys.modules, f"image_api.{module}", raising=False)
+    with pytest.warns(DeprecationWarning, match=f"use image_api.reference_clients.{module}"):
+        moved = importlib.import_module(f"image_api.{module}")
+    assert getattr(moved, cls) is getattr(image_api, cls)

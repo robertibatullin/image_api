@@ -1,9 +1,10 @@
-"""What ``CharacterReferenceClient`` and ``SceneClient`` share: the metadata of the images and the generation from it."""
+"""What the reference clients and ``SceneClient`` share: the names and the metadata of the images, the generation."""
 
 from __future__ import annotations
 
 import json
 import os
+import warnings
 from typing import TYPE_CHECKING
 
 from PIL import Image
@@ -18,6 +19,29 @@ METADATA_FILE = "metadata.json"
 
 FIXED_NAME = "fixed_name"
 """The text field of a generated PNG that ``accept`` takes its new name from."""
+
+
+def fixed_file_name(*parts: str) -> str:
+    """The name of an accepted image: ``jane_red dress_front.png`` for ``("Jane", "red dress", "front")``.
+
+    Raises:
+        ValueError: If a part contains an underscore, which only separates the parts.
+    """
+    for part in parts:
+        if "_" in part:
+            raise ValueError(f"No underscores in '{part}', please: they separate the parts of the file name.  "
+                             "Use spaces.")
+    return "_".join(" ".join(part.lower().split()) for part in parts) + ".png"
+
+
+def old_file_name(file_name: str) -> str:
+    """What ``fixed_file_name`` was before version 0.0.14: with underscores for the spaces too."""
+    return file_name.replace(" ", "_")
+
+
+def warn_old_name(old: str, new: str) -> None:
+    """Warn that something is still found under its old name.  A FutureWarning: Python hides most DeprecationWarnings."""
+    warnings.warn(f"The file name {old} is deprecated, rename it to {new}", FutureWarning, stacklevel=3)
 
 
 def load_json(path: str) -> dict:
@@ -42,8 +66,14 @@ def save_metadata(image_dir: str, file_name: str, metadata: dict) -> None:
 
 
 def load_metadata(image_dir: str, file_name: str) -> dict:
-    """The metadata of ``file_name`` in ``image_dir``, empty if there is none."""
-    return load_json(os.path.join(image_dir, METADATA_FILE)).get(file_name, {})
+    """The metadata of ``file_name`` in ``image_dir``, also under its old name; empty if there is none."""
+    path = os.path.join(image_dir, METADATA_FILE)
+    images = load_json(path)
+    old_name = old_file_name(file_name)
+    if file_name not in images and old_name in images:
+        warn_old_name(f"{old_name} in {path}", file_name)
+        return images[old_name]
+    return images.get(file_name, {})
 
 
 def save_prompt(image_dir: str, file_name: str, metadata: dict) -> None:
