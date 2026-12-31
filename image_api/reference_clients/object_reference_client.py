@@ -30,7 +30,7 @@ The prompts and the metadata work as those of the characters, see ``character_re
 these images, see ``scene_client``.
 """
 
-from image_api.helpers import fixed_file_name
+from image_api.helpers import capitalize_first, fixed_file_name
 from image_api.reference_clients.reference_client_base import ReferenceClientBase
 
 PHOTO_STYLE = "Shot on a full-frame digital camera, sharp focus, true-to-life color."
@@ -52,7 +52,7 @@ class ObjectReferenceClient(ReferenceClientBase):
         labels = ", ".join(label for label in (tag, view) if label)
         prompt += f": {labels}. " if labels else ". "
         if description:
-            prompt += f"{description[:1].upper()}{description[1:]}. "
+            prompt += f"{capitalize_first(description)}. "
         return (f"{prompt}Apart from that, shapes, materials, colors and details should be exactly the same as in the "
                 f"attached {photos}. {PHOTO_STYLE}")
 

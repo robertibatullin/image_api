@@ -1,5 +1,6 @@
 """CharacterReferenceClient and SceneClient with the image generation and the uploads faked."""
 
+import inspect
 import json
 import os
 
@@ -10,6 +11,9 @@ from image_api.build_reference_metadata import build_metadata
 from image_api.helpers import accept
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_clients.character_reference_client import CharacterReferenceClient
+from image_api.reference_clients.object_reference_client import ObjectReferenceClient
+from image_api.reference_clients.reference_client_base import ReferenceClientBase
+from image_api.reference_clients.room_reference_client import RoomReferenceClient
 from image_api.scene_client import SceneClient
 
 
@@ -34,7 +38,7 @@ def calls(monkeypatch):
 
 
 def make_client(tmp_path, name: str, gender: str) -> CharacterReferenceClient:
-    return CharacterReferenceClient(name, gender, str(tmp_path / name.lower()), f"{name.lower()}-gallery")
+    return CharacterReferenceClient(name, str(tmp_path / name.lower()), f"{name.lower()}-gallery", gender=gender)
 
 
 @pytest.fixture
@@ -96,6 +100,60 @@ def test_edited_prompt_and_model(jane, calls, tmp_path):
     assert (saved["prompt"], saved["model"], saved["generated_as"]) == ("My prompt", "nano-banana-pro", "task-2.png")
     jane.generate_ref("red dress", "back")  # another attempt with the edited prompt, and the saved model
     assert (calls[2]["prompt"], calls[2]["model"]) == ("My prompt", "nano-banana-pro")
+
+
+def edit_description(directory, file_name: str, description: str) -> None:
+    """Change a description in the metadata file, as if by hand."""
+    images = metadata(directory)
+    images[file_name]["description"] = description
+    (directory / "metadata.json").write_text(json.dumps(images), encoding="utf-8")
+
+
+def test_prompts_are_rebuilt_from_an_edited_description(jane, tmp_path):
+    directory = tmp_path / "jane"
+    edit_description(directory, "jane_red dress_front.png", "woman in a long red dress")
+    prompt = jane.front_ref_prompt("red dress")
+    assert prompt.startswith("Full-length photo: woman in a long red dress. Standing")
+    assert metadata(directory)["jane_red dress_front.png"]["prompt"] == prompt
+
+    for view, build in (("back", jane.back_ref_prompt), ("left", lambda tag: jane.side_ref_prompt(tag, "left"))):
+        assert "ponytail" in jane.derived_ref_prompt("red dress", view, "hair in ponytail", {"red dress": []})
+        edit_description(directory, f"jane_red dress_{view}.png", "hair in a bun")
+        prompt = build("red dress")
+        assert "hair in a bun. " in prompt and "ponytail" not in prompt
+    assert "bun" not in jane.back_ref_prompt("red dress", "")  # an empty one drops the saved one
+
+    jane.front_ref_prompt("cafe", "in a cafe", sources={"red dress": ["shoes"]})
+    edit_description(directory, "jane_cafe_front.png", "in a bar")
+    for prompt in (jane.front_ref_prompt("cafe"), jane.derived_ref_prompt("cafe", "front")):  # the sources are kept
+        assert "as in the attached photo in a bar. The face, body proportions and shoes should" in prompt
+    assert jane.front_ref_prompt("cafe", sources={}).startswith("Full-length photo: in a bar. Standing")
+
+
+def test_scene_is_rebuilt_from_an_edited_description(jane, tmp_path):
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    characters = {jane: {"tag": "red dress", "views": ["front"]}}
+    scenes.scene_prompt(characters, "cafe", "in a cafe")
+    edit_description(tmp_path / "scenes", "cafe.png", "in a bar")
+    prompt = scenes.scene_prompt(characters, "cafe")
+    assert "In a bar." in prompt and "cafe" not in prompt
+
+
+@pytest.mark.parametrize("method", ["__init__", "base_ref_prompt", "derived_ref_prompt", "generate_ref", "add_ref",
+                                    "reference"])
+@pytest.mark.parametrize("client", [CharacterReferenceClient, ObjectReferenceClient, RoomReferenceClient])
+def test_same_order_of_arguments_in_all_clients(client, method):
+    def positional(cls):
+        return [name for name, parameter in inspect.signature(getattr(cls, method)).parameters.items()
+                if parameter.kind is not parameter.KEYWORD_ONLY]
+    assert positional(client) == positional(ReferenceClientBase)
+
+
+def test_aspect_ratio_of_a_character(jane, calls):
+    jane.generate_ref("red dress", "front", "3:4", "nano-banana-pro")
+    assert (calls[-1]["aspect_ratio"], calls[-1]["model"]) == ("3:4", "nano-banana-pro")
+    jane.generate_ref("red dress", "front")
+    assert calls[-1]["aspect_ratio"] == "9:16"
 
 
 def test_new_look_from_one_source(jane, calls):
@@ -246,6 +304,15 @@ def test_metadata_built_from_file_names(calls, tmp_path):
 
     assert names(calls[0]["images"]) == ["jane_red dress_front.png"]
     assert "attached image 1 (front)." in prompt
+
+
+def test_image_saved_by_hand_needs_no_metadata(calls, tmp_path):
+    jane = make_client(tmp_path, "Jane", "female")
+    (tmp_path / "jane" / "jane_red dress_front.jpg").touch()
+    assert os.path.basename(jane.reference("red dress", "front")) == "jane_red dress_front.jpg"
+    jane.back_ref_prompt("red dress")
+    jane.generate_ref("red dress", "back")
+    assert names(calls[0]["images"]) == ["jane_red dress_front.jpg"]
 
 
 def test_model_is_taken_from_metadata(jane, calls):

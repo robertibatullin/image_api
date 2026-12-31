@@ -59,7 +59,6 @@ TIMEOUT_SECONDS = 600
 NANOBANANA_KEYRING_SERVICE = "nanobanana_api_key"
 POSTIMAGES_KEYRING_SERVICE = "postimages_api_key"
 KEYRING_USERNAME = "ApiKey"
-
 """Where ``ImageWebAPIClient`` finds the keys in the Windows Credential Manager."""
 
 POSTIMAGES_UPLOAD_URL = "https://api.postimage.org/1/upload"
@@ -118,7 +117,7 @@ class ImageWebAPIClient:
         uploads = record.setdefault(self.postimages_gallery, {})
         urls = []
         for path in image_paths:
-            name, extension = os.path.splitext(os.path.basename(path))
+            name = os.path.splitext(os.path.basename(path))[0]
             with open(path, "rb") as f:
                 content = f.read()
             sha256 = hashlib.sha256(content).hexdigest()
@@ -131,22 +130,27 @@ class ImageWebAPIClient:
                 print(f"Using the uploaded image for {path}: {uploaded['url']}")
                 urls.append(uploaded["url"])
                 continue
-            image = base64.b64encode(content)
             print(f"Uploading image {path} to postimages...")
-            # Without optsize=0 every image is resized to 1024 px, small ones are enlarged.
-            response = requests.post(POSTIMAGES_UPLOAD_URL, timeout=120, data={
-                "key": api_key, "gallery": self.postimages_gallery, "name": gallery_name,
-                "type": extension.lstrip("."), "image": image, "optsize": "0", **POSTIMAGES_CLIENT_FIELDS})
-            response.raise_for_status()
-            # A refusal is HTTP 200 too: only the answer's "success" tells.
-            answer = ElementTree.fromstring(response.content)
-            if answer.get("success") != "1":
-                raise RuntimeError(f"postimages refused {path}: {answer.findtext('error')}")
-            urls.append(answer.findtext("links/hotlink"))
-            uploads[gallery_name] = {"sha256": sha256, "url": urls[-1]}
+            url = self._post_to_postimages(api_key, path, content, gallery_name)
+            urls.append(url)
+            uploads[gallery_name] = {"sha256": sha256, "url": url}
             save_json(record_path, record)
-            print(f"Image {path} uploaded successfully to postimages. Web link: {urls[-1]}")
+            print(f"Image {path} uploaded successfully to postimages. Web link: {url}")
         return urls
+
+    def _post_to_postimages(self, api_key: str, path: str, content: bytes, gallery_name: str) -> str:
+        """Upload ``content``, read from ``path``, under ``gallery_name`` and return its direct URL."""
+        # Without optsize=0 every image is resized to 1024 px, small ones are enlarged.
+        response = requests.post(POSTIMAGES_UPLOAD_URL, timeout=120, data={
+            "key": api_key, "gallery": self.postimages_gallery, "name": gallery_name,
+            "type": os.path.splitext(path)[1].lstrip("."), "image": base64.b64encode(content), "optsize": "0",
+            **POSTIMAGES_CLIENT_FIELDS})
+        response.raise_for_status()
+        # A refusal is HTTP 200 too: only the answer's "success" tells.
+        answer = ElementTree.fromstring(response.content)
+        if answer.get("success") != "1":
+            raise RuntimeError(f"postimages refused {path}: {answer.findtext('error')}")
+        return answer.findtext("links/hotlink")
 
     @staticmethod
     def _confirm_replacing(path: str, url: str) -> bool:

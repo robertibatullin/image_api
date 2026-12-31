@@ -39,7 +39,7 @@ The prompts and the metadata work as those of the characters, see ``character_re
 room, see ``scene_client``.
 """
 
-from image_api.helpers import join
+from image_api.helpers import capitalize_first, join
 from image_api.reference_clients.reference_client_base import ReferenceClientBase
 
 OVERVIEW = "overview"
@@ -86,7 +86,7 @@ class RoomReferenceClient(ReferenceClientBase):
             if OVERVIEW in views:
                 prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
         if description:
-            prompt += f"{description[:1].upper()}{description[1:]}. "
+            prompt += f"{capitalize_first(description)}. "
         return (f"{prompt}The layout, all things and their places, the shapes, materials and details should be exactly "
                 f"the same as in the attached images. {style}")
 

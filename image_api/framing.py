@@ -9,6 +9,8 @@ import csv
 import os
 from random import Random
 
+from image_api.helpers import capitalize_first
+
 FRAMING_TABLE = os.path.join(os.path.dirname(__file__), "framing_tail.csv")
 
 CONTEMPORARY = "-"
@@ -48,4 +50,4 @@ def frame(prompt: str, genre: str = "photo", era: str = CONTEMPORARY) -> str:
             tails.setdefault(row["image_era"], []).append(row["framing_tail"])
     tail = Random(prompt).choice(tails.get(era) or tails[CONTEMPORARY])
     head = genre if era == CONTEMPORARY else f"{era} {genre}"
-    return f"{head[0].upper()}{head[1:]}: {prompt} {tail}"
+    return f"{capitalize_first(head)}: {prompt} {tail}"

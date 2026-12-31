@@ -45,7 +45,7 @@ def kitchen(calls, tmp_path):
 @pytest.fixture
 def characters(calls, tmp_path):
     """Jane with an accepted front view, as given to scene_prompt."""
-    jane = CharacterReferenceClient("Jane", "female", str(tmp_path / "jane"), "jane-gallery")
+    jane = CharacterReferenceClient("Jane", str(tmp_path / "jane"), "jane-gallery", gender="female")
     jane.front_ref_prompt("red dress", "woman in a red dress")
     accept(jane.generate_ref("red dress", "front"))
     return {jane: {"tag": "red dress", "views": ["front"]}}

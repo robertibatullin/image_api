@@ -8,7 +8,7 @@ Usage
     from image_api.reference_clients.character_reference_client import CharacterReferenceClient
     from image_api.scene_client import SceneClient
 
-    jane = CharacterReferenceClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
+    jane = CharacterReferenceClient(name="Jane", image_dir="./jane", postimage_gallery="story_of_jane", gender="female")
     scenes = SceneClient(image_dir="./scenes")
 
     characters = {jane: {"tag": "red dress", "views": ["front", "back"]}}
@@ -36,8 +36,8 @@ of a character::
 
 ``scene_prompt`` only builds a prompt, saves it in the metadata and returns it: nothing is uploaded or paid.
 ``generate_scene`` sends the saved prompt without asking; to change it, edit it in the metadata file.  The metadata is
-kept as that of the reference images, see ``character_reference_client``.  Unlike there, the description, the genre and
-the era that you don't pass for a scene described already are taken from its metadata.
+kept as that of the reference images, see ``character_reference_client``.  The description, the genre and the era that
+you don't pass for a scene described already are taken from its metadata, where you can edit them.
 """
 
 from collections.abc import Iterable
@@ -46,20 +46,68 @@ from dataclasses import dataclass
 from PIL import Image
 
 from image_api.framing import CONTEMPORARY, frame
-from image_api.helpers import fixed_file_name, generate, join, load_metadata, save_prompt, saved_prompt
+from image_api.helpers import (
+    capitalize_first,
+    fixed_file_name,
+    generate,
+    join,
+    load_metadata,
+    load_prompt_metadata,
+    save_prompt_metadata,
+)
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_clients.character_reference_client import CharacterReferenceClient
 from image_api.reference_clients.object_reference_client import ObjectReferenceClient
+from image_api.reference_clients.reference_client_base import ReferenceClientBase
 from image_api.reference_clients.room_reference_client import RoomReferenceClient
 
 
-def _object_references(client: ObjectReferenceClient | RoomReferenceClient,
-                       look: list[str] | dict) -> list[tuple[str, str]]:
-    """How the prompt calls each view of an object, and its path.  A plain list of views has the empty tag."""
-    if not isinstance(look, dict):
-        look = {"tag": "", "views": look}
-    return [(", ".join(label for label in (look["tag"], view) if label), client.reference(look["tag"], view))
-            for view in look["views"]]
+def _tag_and_views(look: list[str] | dict) -> tuple[str, list[str]]:
+    """The tag and the views to attach.  A plain list of views has the empty tag."""
+    return (look["tag"], look["views"]) if isinstance(look, dict) else ("", look)
+
+
+def _reference_paths(client: ReferenceClientBase, look: list[str] | dict) -> list[str]:
+    """The paths of the images to attach, in the order of their numbers in the prompt."""
+    tag, views = _tag_and_views(look)
+    return [client.reference(tag, view) for view in views]
+
+
+def _build_prompt(characters: dict[CharacterReferenceClient, dict],
+                  objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict],
+                  description: str) -> str:
+    """The prompt for a scene, not framed yet, without checking that the reference images exist."""
+    sentences = []
+    number = 0
+    for client, look in characters.items():
+        images = []
+        for view in look["views"]:
+            number += 1
+            images.append(f"image {number} ({view})")
+        sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(images)}.")
+    character_images = number
+    for client, look in objects.items():
+        tag, views = _tag_and_views(look)
+        images = []
+        for view in views:
+            number += 1
+            label = ", ".join(label for label in (tag, view) if label)
+            images.append(f"image {number} ({label})" if label else f"image {number}")
+        sentences.append(f"{capitalize_first(client.name)} is shown in the attached {join(images)}.")
+    sentences.append(f"{capitalize_first(description)}.")
+
+    attached = "image" if character_images == 1 else "images"
+    if objects:  # only the characters' images
+        attached += " " + join([str(n) for n in range(1, character_images + 1)])
+    if len(characters) > 1:
+        sentences.append(f"Take only the characters from the attached {attached}, not their poses or the white backdrop.")
+        sentences.append("Keep the face, body proportions and overall look of each character exactly the same.")
+    elif characters:
+        sentences.append(f"Take only the character from the attached {attached}, not the pose or the white backdrop.")
+        sentences.append("Keep the face, body proportions and overall look of the character exactly the same.")
+    for client in objects:
+        sentences.append(f"Keep the shapes, materials, colors and details of {client.name} exactly the same.")
+    return " ".join(sentences)
 
 
 @dataclass
@@ -118,37 +166,10 @@ class SceneClient:
         objects = objects or {}
         if not (characters or objects):
             raise ValueError(f"Give the characters or the objects of the scene '{name}'.")
-        sentences = []
-        number = 0
-        for client, look in characters.items():
-            views = []
-            for view in look["views"]:
-                client.reference(look["tag"], view)  # raises if missing
-                number += 1
-                views.append(f"image {number} ({view})")
-            sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(views)}.")
-        character_images = number
-        for client, look in objects.items():
-            views = []
-            for label, _ in _object_references(client, look):  # raises if missing
-                number += 1
-                views.append(f"image {number} ({label})" if label else f"image {number}")
-            sentences.append(f"{client.name[:1].upper()}{client.name[1:]} is shown in the attached {join(views)}.")
-        sentences.append(f"{description[:1].upper()}{description[1:]}.")
-
-        images = "image" if character_images == 1 else "images"
-        if objects:  # only the characters' images
-            images += " " + join([str(n) for n in range(1, character_images + 1)])
-        if len(characters) > 1:
-            sentences.append(f"Take only the characters from the attached {images}, not their poses or the white backdrop.")
-            sentences.append("Keep the face, body proportions and overall look of each character exactly the same.")
-        elif characters:
-            sentences.append(f"Take only the character from the attached {images}, not the pose or the white backdrop.")
-            sentences.append("Keep the face, body proportions and overall look of the character exactly the same.")
-        for client in objects:
-            sentences.append(f"Keep the shapes, materials, colors and details of {client.name} exactly the same.")
-        prompt = frame(" ".join(sentences), image_genre, image_era)
-        save_prompt(self.image_dir, file_name, {
+        for client, look in [*characters.items(), *objects.items()]:
+            _reference_paths(client, look)  # raises if missing
+        prompt = frame(_build_prompt(characters, objects, description), image_genre, image_era)
+        save_prompt_metadata(self.image_dir, file_name, {
             "description": description, "characters": {client.name: look for client, look in characters.items()},
             "objects": {client.name: look for client, look in objects.items()},
             "image_genre": image_genre, "image_era": image_era, "prompt": prompt})
@@ -178,18 +199,15 @@ class SceneClient:
             FileNotFoundError: If a character or an object has no such reference image.
         """
         file_name = fixed_file_name(name)
-        metadata = saved_prompt(self.image_dir, file_name)
-        aspect_ratio = aspect_ratio or metadata.get("aspect_ratio")
-        if not aspect_ratio:
-            raise ValueError(f"Give the aspect ratio of the scene '{name}'.")
+        metadata = load_prompt_metadata(self.image_dir, file_name, model, aspect_ratio)
         clients = {client.name: client for client in characters}
         object_clients = {client.name: client for client in objects}
         # In the saved order, which the image numbers in the prompt follow.
-        references = [(clients[character], [clients[character].reference(look["tag"], view)[0] for view in look["views"]])
+        references = [(clients[character], _reference_paths(clients[character], look))
                       for character, look in metadata["characters"].items()]
-        references += [(object_clients[thing], [path for _, path in _object_references(object_clients[thing], look)])
+        references += [(object_clients[thing], _reference_paths(object_clients[thing], look))
                        for thing, look in metadata.get("objects", {}).items()]
         # Each one's own client uploads its references: it knows which of them are in the gallery already.
         urls = [url for client, paths in references for url in client.web_client.upload_to_postimages(*paths)]
         web_client = ImageWebAPIClient(references[0][0].postimage_gallery, self.image_dir, self.resolution)
-        return generate(web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio, urls)
+        return generate(web_client, file_name, metadata, urls)

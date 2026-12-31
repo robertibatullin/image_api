@@ -6,10 +6,10 @@ from image_api.helpers import (
     join,
     load_json,
     load_metadata,
+    load_prompt_metadata,
     save_json,
     save_metadata,
-    save_prompt,
-    saved_prompt,
+    save_prompt_metadata,
 )
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_clients import (
@@ -34,8 +34,8 @@ __all__ = [
     "join",
     "load_json",
     "load_metadata",
+    "load_prompt_metadata",
     "save_json",
     "save_metadata",
-    "save_prompt",
-    "saved_prompt"
+    "save_prompt_metadata",
 ]

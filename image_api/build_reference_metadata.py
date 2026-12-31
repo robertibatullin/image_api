@@ -1,4 +1,6 @@
-"""Build the metadata of existing reference images from their file names, so that CharacterReferenceClient can use them.
+"""Build the metadata of existing reference images of characters from their file names.
+
+It is optional: CharacterReferenceClient finds the images without it.
 
 Usage
 -----

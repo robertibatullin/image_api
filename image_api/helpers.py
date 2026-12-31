@@ -59,37 +59,44 @@ def load_metadata(image_dir: str, file_name: str) -> dict:
     return load_json(os.path.join(image_dir, METADATA_FILE)).get(file_name, {})
 
 
-def save_prompt(image_dir: str, file_name: str, metadata: dict) -> None:
+def save_prompt_metadata(image_dir: str, file_name: str, metadata: dict) -> None:
     """Save the metadata of a new prompt, keeping the model and the aspect ratio that the image was made with."""
     saved = load_metadata(image_dir, file_name)
     kept = {key: saved[key] for key in ("model", "aspect_ratio") if key in saved}
     save_metadata(image_dir, file_name, {**kept, **metadata, "generated_as": None})
 
 
-def saved_prompt(image_dir: str, file_name: str) -> dict:
-    """The metadata of ``file_name``, checked to hold a prompt that an image can be generated from."""
+def load_prompt_metadata(image_dir: str, file_name: str, model: str | None, aspect_ratio: str | None) -> dict:
+    """The metadata to ``generate`` the image ``file_name`` from.
+
+    Without ``model`` or ``aspect_ratio``, the saved one is taken, for the model or else ``DEFAULT_MODEL``.
+
+    Raises:
+        ValueError: If no prompt was built for the image, or there is no aspect ratio, neither given nor saved.
+    """
     metadata = load_metadata(image_dir, file_name)
     # References without "sources" are from build_reference_metadata or an older version.
     if "prompt" not in metadata or not ("sources" in metadata or "characters" in metadata):
         raise ValueError(f"No prompt to generate {file_name} from in {image_dir}: build it first.")
-    return metadata
+    aspect_ratio = aspect_ratio or metadata.get("aspect_ratio")
+    if not aspect_ratio:
+        raise ValueError(f"Give the aspect ratio of {file_name}.")
+    return {**metadata, "model": model or metadata.get("model", DEFAULT_MODEL), "aspect_ratio": aspect_ratio}
 
 
-def generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, model: str | None, aspect_ratio: str,
-             images: list[str]) -> Image.Image:
-    """Generate an image from the prompt in ``metadata`` and save what it was made from.
+def generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, images: list[str]) -> Image.Image:
+    """Generate an image from its metadata, as ``load_prompt_metadata`` returns it, and save what it was made from.
 
-    Without ``model``, the one in ``metadata`` is used, or ``DEFAULT_MODEL``.  ``file_name`` is written into the image
-    file, for ``accept``.
+    ``file_name`` is written into the image file, for ``accept``.
     """
-    model = model or metadata.get("model", DEFAULT_MODEL)
-    image = web_client.get_image_nanobanana(model, metadata["prompt"], aspect_ratio, images=images)
+    image = web_client.get_image_nanobanana(metadata["model"], metadata["prompt"], metadata["aspect_ratio"],
+                                            images=images)
     info = PngInfo()
     info.add_text(FIXED_NAME, file_name)
     image.save(image.filename, "PNG", pnginfo=info)
     image.info[FIXED_NAME] = file_name
     save_metadata(web_client.destination_dir, file_name,
-                  {**metadata, "model": model, "generated_as": os.path.basename(image.filename)})
+                  {**metadata, "generated_as": os.path.basename(image.filename)})
     print(f"If you like the image, accept it or rename it to {file_name}")
     return image
 
@@ -97,6 +104,11 @@ def generate(web_client: ImageWebAPIClient, file_name: str, metadata: dict, mode
 def join(items: list[str]) -> str:
     """``a``, ``a and b``, ``a, b and c``."""
     return " and ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
+def capitalize_first(text: str) -> str:
+    """``text`` with its first letter in upper case and the others as they are, unlike ``str.capitalize``."""
+    return text[:1].upper() + text[1:]
 
 
 def accept(image: Image.Image) -> None:

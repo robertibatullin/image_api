@@ -7,7 +7,7 @@ Usage
     from image_api.helpers import accept
     from image_api.reference_clients.character_reference_client import CharacterReferenceClient
 
-    jane = CharacterReferenceClient(name="Jane", gender="female", image_dir="./jane", postimage_gallery="story_of_jane")
+    jane = CharacterReferenceClient(name="Jane", image_dir="./jane", postimage_gallery="story_of_jane", gender="female")
     prompt = jane.front_ref_prompt(tag="red dress", description="30-years old blonde woman in a red dress")
     print(prompt)
     # Edit "prompt" in ./jane/metadata.json if needed, then send it:
@@ -27,7 +27,12 @@ Usage
     jane.add_ref("./photos/IMG_1234.jpg", tag="beach", view="front")  # saved as jane_beach_front.png
 
 These methods call ``base_ref_prompt`` and ``derived_ref_prompt``, which all reference clients have.  A new prompt is
-built only of what you pass: nothing is taken from an earlier one.
+built of what you pass; the description and the sources that you don't pass are taken from the metadata.  So edit
+"description" in the metadata file and build the prompt again without a description::
+
+    jane.front_ref_prompt("red dress")
+
+A description that you pass replaces the saved one.
 
 For scenes made from these images, see ``scene_client``.
 
@@ -38,16 +43,18 @@ Metadata
 --------
 Each image directory has a ``METADATA_FILE``: file name -> how the image was made.  An image is described under its
 fixed name, ``<name>_<tag>_<view>.png`` for a reference and ``<name>.png`` for a scene (``scene_client``), in lower
-case.  Underscores only separate the parts, which may contain spaces but no underscores.  Each new prompt overwrites the description, even if you have accepted an image already: it is always that of the latest prompt.  Only ``model`` and
+case.  Underscores only separate the parts, which may contain spaces but no underscores.  Each new prompt overwrites the
+description, even if you have accepted an image already: it is always that of the latest prompt.  Only ``model`` and
 ``aspect_ratio`` are kept until the next generation.
 ``generated_as`` is the original file name of the latest image made from it, null if there is none yet.
 
-For reference images that have no metadata, build it from their file names: see ``build_reference_metadata``.
+Reference images saved by hand under their fixed names work without metadata.  To list them there all the same, see
+``build_reference_metadata``.
 """
 
 from PIL import Image
 
-from image_api.helpers import join, load_metadata
+from image_api.helpers import join
 from image_api.reference_clients.reference_client_base import ReferenceClientBase
 
 REFERENCE_ASPECT_RATIO = "9:16"
@@ -77,16 +84,17 @@ class CharacterReferenceClient(ReferenceClientBase):
     retained from the first one, its list may be empty.
 
     Args:
-        gender: ``female``, ``male``..., as the prompts should call it.
+        gender: ``female``, ``male``..., as the prompts should call it.  Keyword-only.
 
-    The other arguments are those of ``ReferenceClientBase``.
+    The other arguments are those of ``ReferenceClientBase``, in the same order.
     """
 
-    def __init__(self, name: str, gender: str, image_dir: str, postimage_gallery: str, resolution: str = "1k"):
+    def __init__(self, name: str, image_dir: str, postimage_gallery: str, resolution: str = "1k", *, gender: str):
         super().__init__(name, image_dir, postimage_gallery, resolution)
         self.gender = gender
 
-    def front_ref_prompt(self, tag: str, description: str, sources: dict[str, list[str]] | None = None) -> str:
+    def front_ref_prompt(self, tag: str, description: str | None = None,
+                         sources: dict[str, list[str]] | None = None) -> str:
         """Build and save the prompt for the front view of a look, which its other views are made from.
 
         For a look that the sources show completely, call ``derived_ref_prompt`` without a description.
@@ -95,8 +103,8 @@ class CharacterReferenceClient(ReferenceClientBase):
             tag:         The name of this look.
             description: Without ``sources``, the character in this look.  With them, only what the attached images
                          don't show, worded to follow "The same woman as in the attached photo", e.g.
-                         ``wearing a white dress``.
-            sources:     The looks to make this one from, if any.
+                         ``wearing a white dress``.  If None, taken from the metadata.
+            sources:     The looks to make this one from, if any.  If None, taken from the metadata; ``{}`` for none.
 
         Returns:
             The prompt.
@@ -107,12 +115,12 @@ class CharacterReferenceClient(ReferenceClientBase):
         """
         return self.base_ref_prompt(tag, "front", description, sources)
 
-    def back_ref_prompt(self, tag: str, description: str = "") -> str:
+    def back_ref_prompt(self, tag: str, description: str | None = None) -> str:
         """Build and save the prompt for the back view of the look ``tag``, made from its front view.
 
         Args:
             tag:         The look, as given to ``front_ref_prompt``.
-            description: What the front view does not show.
+            description: What the front view does not show.  If None, taken from the metadata; ``""`` for nothing.
 
         Returns:
             The prompt.
@@ -122,13 +130,13 @@ class CharacterReferenceClient(ReferenceClientBase):
         """
         return self.derived_ref_prompt(tag, "back", description, {tag: []})
 
-    def side_ref_prompt(self, tag: str, view: str = "side", description: str = "") -> str:
+    def side_ref_prompt(self, tag: str, view: str = "side", description: str | None = None) -> str:
         """Build and save the prompt for a side view of the look ``tag``, like ``back_ref_prompt``.
 
         Args:
             tag:         The look, as given to ``front_ref_prompt``.
             view:        ``left`` or ``right``, the side of the body that is seen, or ``side`` for any of them.
-            description: What the front view does not show.
+            description: As for ``back_ref_prompt``.
 
         Raises:
             ValueError: If ``view`` is not a side view.
@@ -137,24 +145,10 @@ class CharacterReferenceClient(ReferenceClientBase):
             raise ValueError(f"No side view '{view}': it can be {', '.join(SIDE_VIEWS)}.")
         return self.derived_ref_prompt(tag, view, description, {tag: []})
 
-    def generate_ref(self, tag: str, view: str, model: str | None = None) -> Image.Image:
-        """Generate a view like ``ReferenceClientBase.generate_ref``, always with ``REFERENCE_ASPECT_RATIO``."""
-        return super().generate_ref(tag, view, REFERENCE_ASPECT_RATIO, model)
-
-    def reference(self, tag: str, view: str) -> tuple[str, dict]:
-        """The path and the metadata of a reference image.
-
-        Raises:
-            ValueError: If ``view`` is not one of ``POSES``.
-            FileNotFoundError: If there is no image under its fixed name, or it has no metadata.
-        """
-        path = self._find_image(tag, view)
-        file_name = self._file_name(tag, view)
-        metadata = load_metadata(self.image_dir, file_name)
-        if not metadata:
-            raise FileNotFoundError(f"No metadata of {file_name} in {self.image_dir}: add the image with add_ref, or "
-                                    "run build_reference_metadata")
-        return path, metadata
+    def generate_ref(self, tag: str = "", view: str = "", aspect_ratio: str | None = REFERENCE_ASPECT_RATIO,
+                     model: str | None = None) -> Image.Image:
+        """Generate a view like ``ReferenceClientBase.generate_ref``, by default with ``REFERENCE_ASPECT_RATIO``."""
+        return super().generate_ref(tag, view, aspect_ratio, model)
 
     def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
         if not sources:
