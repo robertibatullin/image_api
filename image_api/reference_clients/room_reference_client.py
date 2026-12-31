@@ -58,14 +58,13 @@ WALLS = ("north", "east", "south", "west")
 PHOTO_STYLE = "Shot on a full-frame digital camera, wide-angle lens, eye level, sharp focus, true-to-life color."
 
 OVERVIEW_STYLE = (
-    "The space is modelled as an open box: the ceiling is removed, and the camera is high above the center of the "
-    "floor, looking straight down in one-point perspective. The floor is in the middle of the image, and the inner "
-    "sides of all four walls spread outwards from it on its four sides. Each wall is visible in full, from the floor to "
-    "its top edge, with everything on it; no wall is hidden, cut off or transparent. "
-    "Just outside the top edge of each wall there is its label: NORTH at the top of the "
-    "image, EAST on the right, SOUTH at the bottom, WEST on the left. "
-    "Everything stands in its place, in true proportions, with realistic materials and colors. "
-    "Plain white background around the box, even lighting, sharp focus, no people.")
+    "The ceiling is removed, and the camera looks vertically down from high above the center of the floor: one-point "
+    "perspective, with the vanishing point in the center of the image. The floor is a rectangle in the middle, its "
+    "sides parallel to the edges of the image. The inner sides of the four walls surround it, all equally deep, fully "
+    "visible and joined at all four corners. The top of everything on a wall points to the nearest edge of the image, "
+    "so the things on the south wall appear upside down. "
+    "Labels outside the walls: NORTH at the top, EAST on the right, SOUTH at the bottom, WEST on the left. "
+    "True proportions, realistic materials, even lighting, sharp focus, plain white background, no people.")
 
 
 class RoomReferenceClient(ReferenceClientBase):
@@ -78,7 +77,9 @@ class RoomReferenceClient(ReferenceClientBase):
         attached = self._attached(sources)
         kind, style = ("3D render", OVERVIEW_STYLE) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
         if not attached:
-            if view == OVERVIEW or not tag:
+            if view == OVERVIEW:  # the camera first: after a long description the model neglects it
+                return f"{kind} of a {self.name}. {style} {capitalize_first(description)}."
+            if not tag:
                 return f"{kind} of a {self.name}. {description}. {style}"
             return f"{kind} of a {self.name}, {tag}. {description}. {style}"
 

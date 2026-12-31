@@ -85,7 +85,8 @@ def test_errors_save_nothing(room, tmp_path):
 
 def test_overview(room):
     prompt = room.base_ref_prompt("day", "overview", "cathedral with an altar at the east wall")
-    assert prompt.startswith("3D render of a living room. cathedral with an altar at the east wall. The space")
+    assert prompt.startswith("3D render of a living room. The ceiling is removed")
+    assert prompt.endswith("no people. Cathedral with an altar at the east wall.")
     assert "photo" not in prompt.lower()
     assert "NORTH at the top" in prompt and "eye level" not in prompt
     prompt = room.derived_ref_prompt("day", "overview", sources={"day": ["north"]})
@@ -110,7 +111,7 @@ def test_only_the_view_is_mandatory(room, calls):
     with pytest.raises(ValueError, match="needs a view"):
         room.reference("day")
     prompt = room.base_ref_prompt(view="overview", description="a sofa in the middle")
-    assert prompt.startswith("3D render of a living room. a sofa in the middle. The space")
+    assert prompt.startswith("3D render of a living room. The ceiling") and prompt.endswith("A sofa in the middle.")
     accept(room.generate_ref(view="overview", aspect_ratio="1:1"))
     assert os.path.basename(room.reference(view="overview")) == "living room_overview.png"
     prompt = room.derived_ref_prompt(view="west", sources={"": ["overview"]})
