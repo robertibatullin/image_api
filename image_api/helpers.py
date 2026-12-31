@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import warnings
 from typing import TYPE_CHECKING
 
 from PIL import Image
@@ -34,16 +33,6 @@ def fixed_file_name(*parts: str) -> str:
     return "_".join(" ".join(part.lower().split()) for part in parts) + ".png"
 
 
-def old_file_name(file_name: str) -> str:
-    """What ``fixed_file_name`` was before version 0.0.14: with underscores for the spaces too."""
-    return file_name.replace(" ", "_")
-
-
-def warn_old_name(old: str, new: str) -> None:
-    """Warn that something is still found under its old name.  A FutureWarning: Python hides most DeprecationWarnings."""
-    warnings.warn(f"The file name {old} is deprecated, rename it to {new}", FutureWarning, stacklevel=3)
-
-
 def load_json(path: str) -> dict:
     """The dictionary saved in the file ``path``, empty if there is no such file."""
     if not os.path.exists(path):
@@ -66,14 +55,8 @@ def save_metadata(image_dir: str, file_name: str, metadata: dict) -> None:
 
 
 def load_metadata(image_dir: str, file_name: str) -> dict:
-    """The metadata of ``file_name`` in ``image_dir``, also under its old name; empty if there is none."""
-    path = os.path.join(image_dir, METADATA_FILE)
-    images = load_json(path)
-    old_name = old_file_name(file_name)
-    if file_name not in images and old_name in images:
-        warn_old_name(f"{old_name} in {path}", file_name)
-        return images[old_name]
-    return images.get(file_name, {})
+    """The metadata of ``file_name`` in ``image_dir``, empty if there is none."""
+    return load_json(os.path.join(image_dir, METADATA_FILE)).get(file_name, {})
 
 
 def save_prompt(image_dir: str, file_name: str, metadata: dict) -> None:

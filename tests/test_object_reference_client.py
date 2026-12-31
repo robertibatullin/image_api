@@ -57,46 +57,45 @@ def scenes(tmp_path):
 
 
 def test_view_from_description(kitchen, calls):
-    prompt = kitchen.ref_prompt("top", "small kitchen seen from above")
+    prompt = kitchen.base_ref_prompt(view="top", description="small kitchen seen from above")
     assert prompt.startswith("Photo: small kitchen seen from above. Shot on")
     with pytest.raises(ValueError, match="aspect ratio"):
-        kitchen.generate_ref("top")
-    accept(kitchen.generate_ref("top", "4:3"))
+        kitchen.generate_ref(view="top")
+    accept(kitchen.generate_ref(view="top", aspect_ratio="4:3"))
     assert (calls[0]["prompt"], calls[0]["aspect_ratio"], calls[0]["images"]) == (prompt, "4:3", [])
-    assert os.path.basename(kitchen.reference("top")) == "kitchen_top.png"
-    assert kitchen.ref_prompt("top") == prompt  # taken from metadata
-    kitchen.generate_ref("top")
+    assert os.path.basename(kitchen.reference(view="top")) == "kitchen_top.png"
+    kitchen.generate_ref(view="top")
     assert calls[1]["aspect_ratio"] == "4:3"
 
 
 def test_view_from_own_photo(kitchen, calls):
-    prompt = kitchen.ref_prompt("from the window", "a cupboard next to the door", sources=["from the door"])
+    prompt = kitchen.derived_ref_prompt("", "from the window", "a cupboard next to the door", {"": ["from the door"]})
     assert prompt.startswith("Photo: another view of kitchen shown in the attached photo: from the window. "
-                             "A cupboard next to the door. Shapes")
-    kitchen.generate_ref("from the window", "4:3")
+                             "A cupboard next to the door. Apart from that, shapes")
+    kitchen.generate_ref("", "from the window", "4:3")
     assert [os.path.basename(path) for path in calls[0]["images"]] == ["kitchen_from the door.jpg"]
 
 
 def test_errors_save_nothing(kitchen, tmp_path):
     with pytest.raises(ValueError, match="Describe kitchen"):
-        kitchen.ref_prompt("top")
+        kitchen.base_ref_prompt(view="top")
+    with pytest.raises(ValueError, match="sources of kitchen"):
+        kitchen.derived_ref_prompt(view="top", sources={"": []})
     with pytest.raises(FileNotFoundError, match="kitchen_from the window.png"):
-        kitchen.ref_prompt("top", sources=["from the window"])
+        kitchen.derived_ref_prompt(view="top", sources={"": ["from the window"]})
     assert not (tmp_path / "kitchen" / "metadata.json").exists()
 
 
-def test_scene_with_objects_and_extras(kitchen, characters, scenes, calls):
+def test_scene_with_objects(kitchen, characters, scenes, calls):
     objects = {kitchen: ["from the door"]}
-    extra = "https://example.com/cup.png"
-    prompt = scenes.scene_prompt(characters, "breakfast", "Jane drinks from the cup in image 3", extras=[extra],
-                                 objects=objects)
+    prompt = scenes.scene_prompt(characters, "breakfast", "Jane drinks coffee", objects=objects)
     assert "image 1 (front). Kitchen is shown in the attached image 2 (from the door). Jane drinks" in prompt
     assert "Take only the character from the attached image 1, not" in prompt
     assert "details of kitchen exactly the same." in prompt
     scenes.generate_scene(characters, "breakfast", "16:9", objects=objects)
     assert calls[-1]["prompt"] == prompt
     assert calls[-1]["images"] == ["https://jane-gallery/jane_red dress_front.png",  # as numbered in the prompt
-                                   "https://kitchen-gallery/kitchen_from the door.jpg", extra]
+                                   "https://kitchen-gallery/kitchen_from the door.jpg"]
 
 
 def test_saved_objects_are_not_dropped_silently(kitchen, characters, scenes):
@@ -128,13 +127,6 @@ def test_scene_without_characters(kitchen, scenes, calls):
         scenes.scene_prompt({}, "nothing", "a night")
 
 
-def test_old_photo_name_is_read_with_a_warning(kitchen, tmp_path):
-    photo = tmp_path / "kitchen" / "kitchen_from the door.jpg"
-    photo.rename(tmp_path / "kitchen" / "kitchen_from_the_door.jpg")
-    with pytest.warns(FutureWarning, match="rename it to kitchen_from the door.jpg"):
-        assert os.path.basename(kitchen.reference("from the door")) == "kitchen_from_the_door.jpg"
-
-
 def test_scene_with_a_room_and_an_object(kitchen, characters, scenes, calls, tmp_path):
     room = RoomReferenceClient("living room", str(tmp_path / "room"), "room-gallery")
     Image.new("RGB", (1, 1)).save(tmp_path / "room" / "living room_night_north.png")
@@ -148,3 +140,21 @@ def test_scene_with_a_room_and_an_object(kitchen, characters, scenes, calls, tmp
                                    "https://kitchen-gallery/kitchen_from the door.jpg"]
     with pytest.raises(FileNotFoundError, match="living room_day_north.png"):
         scenes.scene_prompt(characters, "morning", "Jane reads", objects={room: {"tag": "day", "views": ["north"]}})
+
+
+def test_tag_and_view_are_optional(kitchen, characters, scenes, calls, tmp_path):
+    mug = ObjectReferenceClient("mug", str(tmp_path / "mug"), "mug-gallery")
+    mug.base_ref_prompt(description="a white mug")
+    accept(mug.generate_ref(aspect_ratio="1:1"))
+    assert os.path.basename(mug.reference()) == "mug.png"
+    saved = json.loads((tmp_path / "mug" / "metadata.json").read_text(encoding="utf-8"))["mug.png"]
+    assert (saved["name"], saved["tag"], saved["view"]) == ("mug", "", "")
+    prompt = mug.derived_ref_prompt("broken", sources={"": [""]})
+    assert prompt.startswith("Photo: mug shown in the attached photo: broken. Apart")
+    prompt = scenes.scene_prompt(characters, "coffee", "Jane drinks", objects={mug: [""]})
+    assert "Mug is shown in the attached image 2. Jane" in prompt
+
+
+def test_same_view_with_another_tag(kitchen):
+    prompt = kitchen.derived_ref_prompt("after the fire", "from the door", sources={"": ["from the door"]})
+    assert prompt.startswith("Photo: kitchen shown in the attached photo: after the fire, from the door. ")

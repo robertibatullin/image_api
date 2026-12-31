@@ -21,8 +21,8 @@ def photo(tmp_path):
 @pytest.mark.parametrize("make, labels, file_name, metadata", [
     (lambda path: CharacterReferenceClient("Jane", "female", path, "gallery"), ("red dress", "front"),
      "jane_red dress_front.png", {"name": "Jane", "gender": "female", "tag": "red dress", "view": "front"}),
-    (lambda path: ObjectReferenceClient("kitchen", path, "gallery"), ("from the door",),
-     "kitchen_from the door.png", {"name": "kitchen", "view": "from the door"}),
+    (lambda path: ObjectReferenceClient("kitchen", path, "gallery"), ("", "from the door"),
+     "kitchen_from the door.png", {"name": "kitchen", "tag": "", "view": "from the door"}),
     (lambda path: RoomReferenceClient("living room", path, "gallery"), ("day", "north"),
      "living room_day_north.png", {"name": "living room", "tag": "day", "view": "north"}),
 ])

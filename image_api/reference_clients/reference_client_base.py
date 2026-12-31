@@ -1,11 +1,14 @@
-"""What the reference clients share: their params, the file names and the search for the images."""
+"""What the reference clients share: their params, the names of the images, and how references are made and found.
+
+A reference of any kind has a name, a tag and a view, which its file name consists of: ``<name>_<tag>_<view>.png``.
+"""
 
 import os
 from abc import ABC, abstractmethod
 
 from PIL import Image, ImageOps
 
-from image_api.helpers import fixed_file_name, generate, old_file_name, save_metadata, warn_old_name
+from image_api.helpers import fixed_file_name, generate, save_metadata, save_prompt, saved_prompt
 from image_api.image_web_api_client import ImageWebAPIClient
 
 
@@ -28,55 +31,140 @@ class ReferenceClientBase(ABC):
         os.makedirs(image_dir, exist_ok=True)
         self.web_client = ImageWebAPIClient(postimage_gallery, image_dir, resolution)
 
-    @abstractmethod
-    def generate_ref(self, *args, **kwargs) -> Image.Image:
-        """Generate a view from its saved prompt and its sources.  This is a paid call."""
+    def base_ref_prompt(self, tag: str = "", view: str = "", description: str = "",
+                        sources: dict[str, list[str]] | None = None) -> str:
+        """Build and save the prompt for a reference made from a description, which others can be derived from.
 
-    @abstractmethod
-    def add_ref(self, image_path: str, *args, **kwargs) -> str:
-        """Make a reference of a real photo, or any other image made elsewhere."""
+        Args:
+            tag:         The look, the time...  Only an object can do without a tag and a view.
+            view:        The view.
+            description: What the image shows.  Mandatory.
+            sources:     References to attach, if any, as for ``derived_ref_prompt``.
 
-    @abstractmethod
-    def reference(self, *args, **kwargs):
-        """Find the reference image of a view, or raise ``FileNotFoundError``."""
+        Returns:
+            The prompt.
 
-    def _file_name(self, *labels: str) -> str:
-        """The fixed name of the image that ``labels`` tell: its view, or its tag and view."""
-        return fixed_file_name(self.name, *labels)
+        Raises:
+            ValueError: If there is no description, or the tag or the view is not allowed.
+            FileNotFoundError: If a source has no image.
+        """
+        if not description:
+            raise ValueError(f"Describe {self.name}: a base reference needs a description.")
+        return self._save_prompt(tag, view, description, sources or {})
 
-    def _find_image(self, file_name: str, extensions: tuple[str, ...] = (".png",)) -> str | None:
-        """The path of the image ``file_name`` with one of ``extensions``, also under its old name; None if missing."""
-        for name in dict.fromkeys((file_name, old_file_name(file_name))):
-            for extension in extensions:
-                path = os.path.join(self.image_dir, name.removesuffix(".png") + extension)
-                if os.path.exists(path):
-                    if name != file_name:
-                        warn_old_name(path, file_name.removesuffix(".png") + extension)
-                    return path
-        return None
+    def derived_ref_prompt(self, tag: str = "", view: str = "", description: str = "",
+                           sources: dict[str, list[str]] | None = None) -> str:
+        """Build and save the prompt for a reference made from other ones.
 
-    def _find_photo(self, file_name: str) -> str:
-        """The path of the image ``file_name``: the accepted one, or else your own photo, which may be a JPEG."""
-        path = self._find_image(file_name, (".png", ".jpg", ".jpeg"))
-        if not path:
-            raise FileNotFoundError(f"No image {file_name} of {self.name}: generate and accept it, or save your own "
-                                    f"photo as {os.path.join(self.image_dir, file_name)} (or .jpg)")
-        return path
+        Args:
+            tag:         As for ``base_ref_prompt``.
+            view:        As for ``base_ref_prompt``.
+            description: Only what the attached images don't show, if anything.
+            sources:     The references to attach.  Mandatory.  By their tags, the views to attach:
+                         ``{"day": ["north", "west"]}``; for a character, what to retain from its front view:
+                         ``{"red dress": ["shoes"]}``.
 
-    def _add_image(self, image_path: str, file_name: str, metadata: dict) -> str:
-        """Save a copy of the image at ``image_path`` as ``file_name``, with ``metadata``, and return its path."""
+        Returns:
+            The prompt.
+
+        Raises:
+            ValueError: If there are no sources, or the tag or the view is not allowed.
+            FileNotFoundError: If a source has no image.
+        """
+        if not (sources and self._attached(sources)):
+            raise ValueError(f"Give the sources of {self.name}: a derived reference is made from other ones.")
+        return self._save_prompt(tag, view, description, sources)
+
+    def generate_ref(self, tag: str = "", view: str = "", aspect_ratio: str | None = None,
+                     model: str | None = None) -> Image.Image:
+        """Generate a reference from its saved prompt and its sources.  This is a paid call.
+
+        Args:
+            tag:          As given to the prompt method.
+            view:         As given to the prompt method.
+            aspect_ratio: ``1:1``, ``3:4``, ``16:9``..., as the model takes it.  If None, the one this reference was
+                          last made with.
+            model:        The nanobanana.io model ID.  If None, the one this reference was last made with, or
+                          ``DEFAULT_MODEL``.
+
+        Returns:
+            The image, saved in ``image_dir`` under a temporary name.
+
+        Raises:
+            ValueError: If no prompt was built for it, or there is no aspect ratio, neither given nor saved.
+            FileNotFoundError: If a source has no image.
+        """
+        file_name = self._file_name(tag, view)
+        metadata = saved_prompt(self.image_dir, file_name)
+        aspect_ratio = aspect_ratio or metadata.get("aspect_ratio")
+        if not aspect_ratio:
+            raise ValueError(f"Give the aspect ratio of {file_name}.")
+        images = [self._find_image(*source) for source in self._attached(metadata["sources"])]
+        return generate(self.web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio,
+                        images)
+
+    def add_ref(self, image_path: str, tag: str = "", view: str = "") -> str:
+        """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
+
+        A PNG copy is saved in ``image_dir`` under its fixed name, replacing an earlier image and its metadata.
+
+        Returns:
+            The path of the reference.
+
+        Raises:
+            ValueError: If the tag or the view is not allowed.
+            FileNotFoundError: If there is no file at ``image_path``.
+        """
+        file_name = self._file_name(tag, view)
         path = os.path.join(self.image_dir, file_name)
         with Image.open(image_path) as image:
             # Phones save photos lying on their side, with a mark how to turn them, which the model may not see.
             ImageOps.exif_transpose(image).save(path, "PNG")
-        save_metadata(self.image_dir, file_name, metadata)
+        save_metadata(self.image_dir, file_name, self._labels(tag, view))
         return path
 
-    def _generate_photo(self, file_name: str, metadata: dict, aspect_ratio: str | None, model: str | None,
-                        images: list[str]) -> Image.Image:
-        """Generate ``file_name`` with ``aspect_ratio``, or else with the one in its ``metadata``."""
-        aspect_ratio = aspect_ratio or metadata.get("aspect_ratio")
-        if not aspect_ratio:
-            raise ValueError(f"Give the aspect ratio of {file_name}.")
-        return generate(self.web_client, file_name, {**metadata, "aspect_ratio": aspect_ratio}, model, aspect_ratio,
-                        images)
+    def reference(self, tag: str = "", view: str = ""):
+        """The path of a reference: the accepted image, or else your own photo, which may be a JPEG.
+
+        Raises:
+            ValueError: If the tag or the view is not allowed.
+            FileNotFoundError: If there is no image under its fixed name.
+        """
+        return self._find_image(tag, view)
+
+    @abstractmethod
+    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
+        """The prompt for a reference, without checking that the images of the sources exist."""
+
+    def _save_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
+        file_name = self._file_name(tag, view)
+        prompt = self._build_prompt(tag, view, description, sources)
+        for source in self._attached(sources):
+            self.reference(*source)  # raises if missing
+        save_prompt(self.image_dir, file_name, {
+            **self._labels(tag, view), "sources": sources, "description": description, "prompt": prompt})
+        return prompt
+
+    def _attached(self, sources: dict[str, list[str]]) -> list[tuple[str, str]]:
+        """The tag and the view of each image to attach, in the order of their numbers in the prompt."""
+        return [(tag, view) for tag, views in sources.items() for view in views]
+
+    def _labels(self, tag: str, view: str) -> dict[str, str]:
+        """What the metadata of any reference tells."""
+        return {"name": self.name, "tag": tag, "view": view}
+
+    def _file_name(self, tag: str, view: str) -> str:
+        """The fixed name of a reference.  All methods check the tag and the view here."""
+        if not (tag and view):
+            raise ValueError(f"A reference of {self.name} needs both a tag and a view.")
+        return fixed_file_name(self.name, tag, view)
+
+    def _find_image(self, tag: str, view: str) -> str:
+        file_name = self._file_name(tag, view)
+        path = os.path.join(self.image_dir, file_name)
+        for extension in (".png", ".jpg", ".jpeg"):
+            found = path.removesuffix(".png") + extension
+            if os.path.exists(found):
+                return found
+        raise FileNotFoundError(f"No image {file_name} of {self.name}: generate and accept it, or add your own with "
+                                f"add_ref, or save your photo as {path} (or .jpg)")

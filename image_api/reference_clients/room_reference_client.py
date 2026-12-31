@@ -1,4 +1,4 @@
-"""Reference images of a room, seen from different views at different times.
+"""Reference images of a room, or any other enclosed space, seen from different views at different times.
 
 Usage
 -----
@@ -7,152 +7,97 @@ Usage
     from image_api.helpers import accept
     from image_api.reference_clients.room_reference_client import RoomReferenceClient
 
+    # The base view shows the whole room from above, with its walls labelled:
     room = RoomReferenceClient(name="living room", image_dir="./living room", postimage_gallery="story_of_jane")
-    room.ref_prompt("day", "north", description="1940s living room, a sofa in the middle seen from the side, "
-                                                "a fireplace on the left wall, two tall windows in the wall ahead")
-    accept(room.generate_ref("day", "north", aspect_ratio="16:9"))  # living room_day_north.png
+    room.base_ref_prompt("day", "overview", "1940s living room, a fireplace in the north wall, two tall windows in the "
+                                          "east wall, a door in the south wall, a sofa in the middle facing north")
+    accept(room.generate_ref("day", "overview", aspect_ratio="1:1"))  # living room_day_overview.png
 
-    # Another view, made from one or several others:
-    room.ref_prompt("day", "west", description="the fireplace is in the wall ahead, the windows are on the right, "
-                                               "the sofa is seen from behind", sources={"day": ["north"]})
-    accept(room.generate_ref("day", "west", aspect_ratio="16:9"))
+    # A photo made from it, looking at the north wall:
+    room.derived_ref_prompt("day", "north", sources={"day": ["overview"]})
+    accept(room.generate_ref("day", "north", aspect_ratio="16:9"))
+
+    # Another one, which should also look like the first:
+    room.derived_ref_prompt("day", "east", sources={"day": ["overview", "north"]})
+    accept(room.generate_ref("day", "east", aspect_ratio="16:9"))
 
     # The same view at another time:
-    room.ref_prompt("night", "north", description="the lamps are lit", sources={"day": ["north"]})
+    room.derived_ref_prompt("night", "north", "the lamps are lit", sources={"day": ["north"]})
     accept(room.generate_ref("night", "north", aspect_ratio="16:9"))
 
     # A real photo, or any other image made elsewhere, as a reference:
     room.add_ref("./photos/IMG_1234.jpg", "day", "south")  # saved as living room_day_south.png
 
-The tag tells the time.  The tags and the views have any names you like.  A name like ``north`` hardly tells the model where to look: say in
-``description`` what is ahead, on the left and on the right.  Four views, each facing a wall, show the whole room, and
-neighbouring ones have walls in common, which keeps them consistent.
+The tag tells the time.  The tags and the views have any names you like, but some views have a meaning of their own:
+``overview`` as above, and with an overview among the sources, ``north``, ``east``, ``south`` and ``west`` look at the wall
+labelled so.  For any other view, say in ``description`` what is ahead, on the left and on the right.
 
 A photo that you save as ``./living room/living room_day_north.png`` or ``.jpg`` by hand will do as well, without
 metadata.
 
-The prompts and the metadata work as those of the characters, see ``character_reference_client``; the fixed name of an
-image is ``<name>_<tag>_<view>.png``.  For scenes in the room, see ``scene_client``.
+The prompts and the metadata work as those of the characters, see ``character_reference_client``.  For scenes in the
+room, see ``scene_client``.
 """
 
-from PIL import Image
-
-from image_api.helpers import join, load_metadata, save_prompt, saved_prompt
+from image_api.helpers import join
 from image_api.reference_clients.reference_client_base import ReferenceClientBase
+
+OVERVIEW = "overview"
+"""The view of the whole room from above, best made first."""
+
+WALLS = ("north", "east", "south", "west")
+"""The labels of the walls in an overview, clockwise from the top of the image."""
 
 PHOTO_STYLE = "Shot on a full-frame digital camera, wide-angle lens, eye level, sharp focus, true-to-life color."
 
+OVERVIEW_STYLE = (
+    "The space is modelled as an open box: the ceiling is removed, and the camera is high above the center of the "
+    "floor, looking straight down in one-point perspective. The floor is in the middle of the image, and the inner "
+    "sides of all four walls spread outwards from it on its four sides. Each wall is visible in full, from the floor to "
+    "its top edge, with everything on it; no wall is hidden, cut off or transparent. "
+    "Just outside the top edge of each wall there is its label in plain black capital letters: NORTH at the top of the "
+    "image, EAST on the right, SOUTH at the bottom, WEST on the left. There is no other text. "
+    "Everything stands in its place, in true proportions, with realistic materials and colors. "
+    "Plain white background around the box, even lighting, sharp focus, no people.")
+
 
 class RoomReferenceClient(ReferenceClientBase):
-    """Makes or finds the reference images of one room, named ``living room``, ``Jane's office``...
+    """Makes or finds the reference images of one room, named ``living room``, ``prison cell``, ``cathedral``...
 
     The arguments are those of ``ReferenceClientBase``.
     """
 
-    def ref_prompt(self, tag: str, view: str, description: str | None = None,
-                   sources: dict[str, list[str]] | None = None) -> str:
-        """Build and save the prompt for a view of the room.
+    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
+        attached = self._attached(sources)
+        kind, style = ("3D render", OVERVIEW_STYLE) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
+        if not attached:
+            return f"{kind}: {description}. Time: {tag}. {style}"
 
-        ``description`` and ``sources`` that are None are taken from the metadata of this view.
-
-        Args:
-            tag:         The time: ``day``, ``night``, ``winter morning``..., told in the prompt.
-            view:        Any name of the view: ``north``, ``from the door``...  The prompt tells it only with
-                         ``sources``.
-            description: Without ``sources``, the room as seen in this view.  With them, what the attached images don't
-                         show, and where the things they show are in this view.
-            sources:     The views to attach by their tags, generated or your own photos: ``{"day": ["north"]}``.
-                         ``{}`` for the room's first image.  If this view is among them, with another tag, only the
-                         light is changed.
-
-        Returns:
-            The prompt.
-
-        Raises:
-            ValueError: If there is neither a description nor a source.
-            FileNotFoundError: If a source has no image.
-        """
-        file_name = self._file_name(tag, view)
-        saved = load_metadata(self.image_dir, file_name)
-        if description is None:
-            description = saved.get("description")
-        if sources is None:
-            sources = saved.get("sources", {})
-        attached = [(source_tag, source_view) for source_tag, views in sources.items() for source_view in views]
-        if not (description or attached):
-            raise ValueError(f"Describe {self.name} in the view '{view}': there is no source to take it from.")
-        for source in attached:
-            self.reference(*source)  # raises if missing
-        if attached:
-            images = join([f"image {number} (view: {source_view}, time: {source_tag})"
-                           for number, (source_tag, source_view) in enumerate(attached, start=1)])
-            same_view = [number for number, source in enumerate(attached, start=1) if source[1] == view]
-            if same_view:
-                prompt = (f"Photo: the {self.name} shown in the attached {images}, at another time: {tag}. "
-                          f"The camera position and the framing should be exactly the same as in image {same_view[0]}, "
-                          "only the light changes. ")
-            else:
-                prompt = (f"Photo: another view of the {self.name} shown in the attached {images}. "
-                          f"View: {view}. Time: {tag}. ")
-            if description:
-                prompt += f"{description[:1].upper()}{description[1:]}. "
-            prompt += ("The layout of the room, the furniture and its places, the shapes, materials and details should "
-                       "be exactly the same as in the attached images. ")
+        images = join([f"image {number} (view: {source_view}, time: {source_tag})"
+                       for number, (source_tag, source_view) in enumerate(attached, start=1)])
+        views = [source_view for _, source_view in attached]
+        if view in views:
+            prompt = (f"{kind}: the {self.name} shown in the attached {images}, at another time: {tag}. "
+                      "The camera position and the framing should be exactly the same as in image "
+                      f"{views.index(view) + 1}, only the light changes. ")
         else:
-            prompt = f"Photo: {description}. Time: {tag}. "
-        prompt += PHOTO_STYLE
-        save_prompt(self.image_dir, file_name, {
-            "name": self.name, "tag": tag, "view": view, "sources": sources, "description": description,
-            "prompt": prompt})
+            prompt = f"{kind}: another view of the {self.name} shown in the attached {images}. "
+            prompt += f"Time: {tag}. " if view == OVERVIEW else f"View: {view}. Time: {tag}. "
+            if OVERVIEW in views:
+                prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
+        if description:
+            prompt += f"{description[:1].upper()}{description[1:]}. "
+        return (f"{prompt}The layout, all things and their places, the shapes, materials and details should be exactly "
+                f"the same as in the attached images. {style}")
+
+    @staticmethod
+    def _look_from_overview(view: str, number: int) -> str:
+        """How to make a photo from the overview, which is image ``number``."""
+        prompt = (f"Image {number} is a model of the space seen from above, with the ceiling removed and the walls "
+                  "labelled. The photo is taken inside the real space, without any labels. ")
+        if view in WALLS:
+            wall = WALLS.index(view)
+            prompt += (f"The camera looks straight at the wall labelled {view.upper()}, with the "
+                       f"{WALLS[wall - 1].upper()} wall on the left and the {WALLS[(wall + 1) % 4].upper()} wall on the "
+                       "right; the opposite wall is behind the camera and not visible. ")
         return prompt
-
-    def generate_ref(self, tag: str, view: str, aspect_ratio: str | None = None,
-                     model: str | None = None) -> Image.Image:
-        """Generate a view from its saved prompt and its sources.  This is a paid call.
-
-        Args:
-            tag:          The time, as given to ``ref_prompt``.
-            view:         The view, as given to ``ref_prompt``.
-            aspect_ratio: ``1:1``, ``3:4``, ``16:9``..., as the model takes it.  If None, the one this view was last
-                          made with.
-            model:        The nanobanana.io model ID.  If None, the one this view was last made with, or
-                          ``DEFAULT_MODEL``.
-
-        Returns:
-            The image, saved in ``image_dir`` under a temporary name.
-
-        Raises:
-            ValueError: If no prompt was built for this view, or there is no aspect ratio, neither given nor saved.
-            FileNotFoundError: If a source has no image.
-        """
-        file_name = self._file_name(tag, view)
-        metadata = saved_prompt(self.image_dir, file_name)
-        images = [self.reference(source_tag, source_view)
-                  for source_tag, views in metadata["sources"].items() for source_view in views]
-        return self._generate_photo(file_name, metadata, aspect_ratio, model, images)
-
-    def add_ref(self, image_path: str, tag: str, view: str) -> str:
-        """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
-
-        A PNG copy is saved in ``image_dir`` under its fixed name, replacing an earlier image and its metadata.
-
-        Args:
-            image_path: The image file.
-            tag:        The time.
-            view:       Any name of the view.
-
-        Returns:
-            The path of the reference.
-
-        Raises:
-            FileNotFoundError: If there is no file at ``image_path``.
-        """
-        return self._add_image(image_path, self._file_name(tag, view), {"name": self.name, "tag": tag, "view": view})
-
-    def reference(self, tag: str, view: str) -> str:
-        """The path of the image of a view: the accepted one, or else your own photo, which may be a JPEG.
-
-        Raises:
-            FileNotFoundError: If there is no image under the fixed name of the view.
-        """
-        return self._find_photo(self._file_name(tag, view))
