@@ -9,7 +9,7 @@ Usage
     python -m image_api.build_reference_metadata ./jane
 
 The files must be named as ``CharacterReferenceClient`` names them: ``<name>_<tag>_<view>.png``, in lower case, where the
-view is one of ``POSES``.  Any other file is reported and left out.
+view is one of ``POSES`` and the tag may be missing.  Any other file is reported and left out.
 
 Only what the name tells is saved: name, tag and view.  Images that are in the metadata already keep their
 description.
@@ -23,7 +23,7 @@ from image_api.helpers import METADATA_FILE, fixed_file_name, load_json, save_js
 from image_api.image_web_api_client import UPLOADS_FILE
 from image_api.reference_clients.character_reference_client import POSES
 
-FILE_NAME = re.compile(rf"([^_]+)_([^_]+)_({'|'.join(POSES)})\.png")
+FILE_NAME = re.compile(rf"([^_]+)_(?:([^_]+)_)?({'|'.join(POSES)})\.png")
 
 
 def build_metadata(image_dir: str) -> None:
@@ -37,11 +37,11 @@ def build_metadata(image_dir: str) -> None:
         if not os.path.isfile(os.path.join(image_dir, file_name)):
             continue
         match = FILE_NAME.fullmatch(file_name)
-        if not match or file_name != fixed_file_name(*match.groups()):  # the client looks for this name only
+        if not match or file_name != fixed_file_name(*match.groups("")):  # the client looks for this name only
             print(f"Warning: {file_name} is skipped, its name is not like <name>_<tag>_<view>.png in lower case, "
                   f"with the view {', '.join(POSES)}")
             continue
-        name, tag, view = match.groups()
+        name, tag, view = match.groups("")
         images[file_name] = {"name": name, "tag": tag, "view": view}
         added += 1
     if added:

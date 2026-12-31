@@ -1,6 +1,7 @@
 """What the reference clients share: their params, the names of the images, and how references are made and found.
 
 A reference of any kind has a name, a tag and a view, which its file name consists of: ``<name>_<tag>_<view>.png``.
+An empty tag is left out: ``<name>_<view>.png``.
 
 The order of the arguments is defined here and is the same in all subclasses.  What a subclass adds is keyword-only.
 """
@@ -41,34 +42,38 @@ class ReferenceClientBase(ABC):
         self.web_client = ImageWebAPIClient(postimage_gallery, image_dir, resolution)
 
     def base_ref_prompt(self, tag: str = "", view: str = "", description: str | None = None,
-                        sources: dict[str, list[str]] | None = None) -> str:
+                        sources: dict[str, list[str]] | None = None, images: list[str] | None = None) -> str:
         """Build and save the prompt for a reference made from a description, which others can be derived from.
 
         Args:
-            tag:         The look, the time...  Only an object can do without a tag and a view.
-            view:        The view.
+            tag:         The look, the time...  May be empty.
+            view:        The view.  Only an object can do without it.
             description: What the image shows.  If None, taken from the metadata of this reference, where you can edit
                          it.
             sources:     References to attach, if any, as for ``derived_ref_prompt``.
+            images:      The paths of any other images to attach, such as a picture on the wall.  The prompt does not
+                         mention them: say in ``description`` what they are, "the wedding photo from the attached
+                         image".  They are numbered after the sources.  If None, taken from the metadata; ``[]`` drops
+                         the saved ones.
 
         Returns:
             The prompt.
 
         Raises:
             ValueError: If there is no description, neither given nor saved, or the tag or the view is not allowed.
-            FileNotFoundError: If a source has no image.
+            FileNotFoundError: If a source or one of ``images`` does not exist.
         """
         file_name = self._file_name(tag, view)
-        description, sources = self._given_or_saved(file_name, description, sources)
+        description, sources, images = self._given_or_saved(file_name, description, sources, images)
         if not description:
             raise ValueError(f"Describe {self.name}: a base reference needs a description.")
         prompt = self._build_prompt(tag, view, description, sources)
-        self._source_paths(sources)  # raises if missing
-        self._save_prompt(file_name, tag, view, description, sources, prompt)
+        self._image_paths(sources, images)  # raises if missing
+        self._save_prompt(file_name, tag, view, description, sources, images, prompt)
         return prompt
 
     def derived_ref_prompt(self, tag: str = "", view: str = "", description: str | None = None,
-                           sources: dict[str, list[str]] | None = None) -> str:
+                           sources: dict[str, list[str]] | None = None, images: list[str] | None = None) -> str:
         """Build and save the prompt for a reference made from other ones.
 
         Args:
@@ -79,21 +84,22 @@ class ReferenceClientBase(ABC):
             sources:     The references to attach.  By their tags, the views to attach: ``{"day": ["north", "west"]}``;
                          for a character, what to retain from its front view: ``{"red dress": ["shoes"]}``.  If None,
                          taken from the metadata too; ``{}`` drops the saved ones.
+            images:      As for ``base_ref_prompt``.
 
         Returns:
             The prompt.
 
         Raises:
             ValueError: If there are no sources, neither given nor saved, or the tag or the view is not allowed.
-            FileNotFoundError: If a source has no image.
+            FileNotFoundError: If a source or one of ``images`` does not exist.
         """
         file_name = self._file_name(tag, view)
-        description, sources = self._given_or_saved(file_name, description, sources)
+        description, sources, images = self._given_or_saved(file_name, description, sources, images)
         if not self._attached(sources):
             raise ValueError(f"Give the sources of {self.name}: a derived reference is made from other ones.")
         prompt = self._build_prompt(tag, view, description, sources)
-        self._source_paths(sources)  # raises if missing
-        self._save_prompt(file_name, tag, view, description, sources, prompt)
+        self._image_paths(sources, images)  # raises if missing
+        self._save_prompt(file_name, tag, view, description, sources, images, prompt)
         return prompt
 
     def generate_ref(self, tag: str = "", view: str = "", aspect_ratio: str | None = None,
@@ -113,11 +119,12 @@ class ReferenceClientBase(ABC):
 
         Raises:
             ValueError: If no prompt was built for it, or there is no aspect ratio, neither given nor saved.
-            FileNotFoundError: If a source has no image.
+            FileNotFoundError: If a source or another attached image does not exist.
         """
         file_name = self._file_name(tag, view)
         metadata = load_prompt_metadata(self.image_dir, file_name, model, aspect_ratio)
-        return generate(self.web_client, file_name, metadata, self._source_paths(metadata["sources"]))
+        return generate(self.web_client, file_name, metadata,
+                        self._image_paths(metadata["sources"], metadata.get("images", [])))
 
     def add_ref(self, image_path: str, tag: str = "", view: str = "") -> str:
         """Make a reference of a real photo, or any other image made elsewhere, without a description and a prompt.
@@ -159,27 +166,33 @@ class ReferenceClientBase(ABC):
     def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
         """The prompt for a reference, without checking that the images of the sources exist."""
 
-    def _given_or_saved(self, file_name: str, description: str | None,
-                        sources: dict[str, list[str]] | None) -> tuple[str, dict[str, list[str]]]:
-        """The description and the sources, each taken from the metadata if None, empty if not there either."""
+    def _given_or_saved(self, file_name: str, description: str | None, sources: dict[str, list[str]] | None,
+                        images: list[str] | None) -> tuple[str, dict[str, list[str]], list[str]]:
+        """The description, the sources and the other images, each taken from the metadata if None, or else empty."""
         saved = load_metadata(self.image_dir, file_name)
         if description is None:
             description = saved.get("description", "")
         if sources is None:
             sources = saved.get("sources", {})
-        return description, sources
+        if images is None:
+            images = saved.get("images", [])
+        return description, sources, images
 
     def _save_prompt(self, file_name: str, tag: str, view: str, description: str, sources: dict[str, list[str]],
-                     prompt: str) -> None:
+                     images: list[str], prompt: str) -> None:
         save_prompt_metadata(self.image_dir, file_name, {
-            **self._labels(tag, view), "sources": sources, "description": description, "prompt": prompt})
+            **self._labels(tag, view), "sources": sources, "images": images, "description": description,
+            "prompt": prompt})
 
-    def _source_paths(self, sources: dict[str, list[str]]) -> list[str]:
-        """The paths of the images to attach, in the order of their numbers in the prompt."""
-        return [self.reference(tag, view) for tag, view in self._attached(sources)]
+    def _image_paths(self, sources: dict[str, list[str]], images: list[str]) -> list[str]:
+        """The paths of all images to attach, in the order of their numbers in the prompt: the sources come first."""
+        for path in images:
+            if not os.path.isfile(path):
+                raise FileNotFoundError(f"No image {path} to attach.")
+        return [self.reference(tag, view) for tag, view in self._attached(sources)] + images
 
     def _attached(self, sources: dict[str, list[str]]) -> list[tuple[str, str]]:
-        """The tag and the view of each image to attach, in the order of their numbers in the prompt."""
+        """The tag and the view of each source to attach, in the order of their numbers in the prompt."""
         return [(tag, view) for tag, views in sources.items() for view in views]
 
     def _labels(self, tag: str, view: str) -> dict[str, str]:

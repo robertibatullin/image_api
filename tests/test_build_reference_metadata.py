@@ -6,8 +6,8 @@ from image_api.build_reference_metadata import build_metadata
 
 
 def test_metadata_from_file_names(tmp_path, capsys):
-    names = ["jane_red dress_front.png", "jane_red dress_back.png", "jane_suit_side.png"]
-    wrong_names = ["5f8aaf10-2e4b.png", "jane_front.png", "jane_suit_top.png", "jane_suit_back.jpg",
+    names = ["jane_red dress_front.png", "jane_red dress_back.png", "jane_suit_side.png", "jane_front.png"]
+    wrong_names = ["5f8aaf10-2e4b.png", "jane__front.png", "jane_suit_top.png", "jane_suit_back.jpg",
                    "Jane_Suit_back.png", "jane_red_dress_back.png"]
     for name in [*names, *wrong_names, "postimages_uploads.json"]:
         (tmp_path / name).touch()
@@ -18,7 +18,8 @@ def test_metadata_from_file_names(tmp_path, capsys):
     assert json.loads((tmp_path / "metadata.json").read_text(encoding="utf-8")) == {
         "jane_red dress_front.png": {"name": "jane", "tag": "red dress", "view": "front"},
         "jane_red dress_back.png": {"name": "jane", "tag": "red dress", "view": "back"},
-        "jane_suit_side.png": {"name": "jane", "tag": "suit", "view": "side"}}
+        "jane_suit_side.png": {"name": "jane", "tag": "suit", "view": "side"},
+        "jane_front.png": {"name": "jane", "tag": "", "view": "front"}}
     shown = capsys.readouterr().out
     assert shown.count("Warning") == len(wrong_names)
     assert all(f"Warning: {name} " in shown for name in wrong_names)

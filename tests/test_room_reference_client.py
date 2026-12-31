@@ -42,7 +42,7 @@ def names(paths: list[str]) -> list[str]:
 
 
 def test_first_view(room, calls, tmp_path):
-    assert calls[0]["prompt"].startswith("Photo: living room with two windows ahead. Time: day. Shot on")
+    assert calls[0]["prompt"].startswith("Photo of a living room, day. living room with two windows ahead. Shot on")
     assert (calls[0]["aspect_ratio"], calls[0]["images"]) == ("16:9", [])
     assert os.path.basename(room.reference("day", "north")) == "living room_day_north.png"
     saved = json.loads((tmp_path / "metadata.json").read_text(encoding="utf-8"))["living room_day_north.png"]
@@ -53,7 +53,7 @@ def test_other_view_from_several_sources(room, calls, tmp_path):
     Image.new("RGB", (1, 1)).save(tmp_path / "living room_day_from the door.jpg")  # an own photo
     prompt = room.derived_ref_prompt("day", "west", "the fireplace is ahead", sources={"day": ["north", "from the door"]})
     assert prompt.startswith("Photo: another view of the living room shown in the attached image 1 (view: north, "
-                             "time: day) and image 2 (view: from the door, time: day). View: west. Time: day. "
+                             "day) and image 2 (view: from the door, day). View: west, day. "
                              "The fireplace is ahead. The layout")
     with pytest.raises(ValueError, match="aspect ratio"):
         room.generate_ref("day", "west")
@@ -63,11 +63,15 @@ def test_other_view_from_several_sources(room, calls, tmp_path):
     assert calls[-1]["aspect_ratio"] == "16:9"
 
 
-def test_same_view_at_another_time(room):
-    prompt = room.derived_ref_prompt("night", "north", sources={"day": ["north"]})
-    assert "at another time: night. " in prompt
-    assert "exactly the same as in image 1, only the light changes." in prompt
-    assert "another view" not in prompt
+def test_same_view_changed(room, tmp_path):
+    prompt = room.derived_ref_prompt("after the fire", "north", "the walls are black", sources={"day": ["north"]})
+    assert prompt.startswith(
+        "Photo: the living room shown in the attached image 1 (view: north, day). The same view as in image 1, with "
+        "exactly the same camera position and framing, changed as follows: after the fire. the walls are black. "
+        "Apart from that, the layout, all things")
+    Image.new("RGB", (1, 1)).save(tmp_path / "living room_overview.png")
+    prompt = room.derived_ref_prompt("new", "overview", "no sofa", sources={"": ["overview"]})
+    assert "The same overview as in image 1, with" in prompt and "changed as follows: no sofa. Apart" in prompt
 
 
 def test_errors_save_nothing(room, tmp_path):
@@ -81,11 +85,12 @@ def test_errors_save_nothing(room, tmp_path):
 
 def test_overview(room):
     prompt = room.base_ref_prompt("day", "overview", "cathedral with an altar at the east wall")
-    assert prompt.startswith("3D render: cathedral with an altar at the east wall. Time: day. The space is modelled")
+    assert prompt.startswith("3D render of a living room. cathedral with an altar at the east wall. The space")
     assert "photo" not in prompt.lower()
     assert "NORTH at the top" in prompt and "eye level" not in prompt
     prompt = room.derived_ref_prompt("day", "overview", sources={"day": ["north"]})
     assert prompt.startswith("3D render: another view of the living room") and "View: overview" not in prompt
+    assert "(view: north, day). Cathedral with" in prompt  # the tag of the source only
     assert "photo" not in prompt.lower()
 
 
@@ -94,14 +99,40 @@ def test_overview(room):
 def test_walls_from_the_overview(room, tmp_path, view, left, right):
     Image.new("RGB", (1, 1)).save(tmp_path / "living room_day_overview.png")
     prompt = room.derived_ref_prompt("evening", view, sources={"day": ["overview"]})
+    assert f"image 1 (view: overview). View: {view}, evening. Image 1" in prompt
     assert "Image 1 is a model of the space" in prompt and "eye level" in prompt
     assert (f"at the wall labelled {view.upper()}, with the {left} wall on the left and the {right} wall on the right"
             in prompt)
     assert "labelled FROM" not in room.derived_ref_prompt("day", "from the door", sources={"day": ["overview"]})
 
 
-def test_tag_and_view_are_mandatory(room):
-    with pytest.raises(ValueError, match="both a tag and a view"):
-        room.base_ref_prompt("", "north", "a room")
-    with pytest.raises(ValueError, match="both a tag and a view"):
+def test_only_the_view_is_mandatory(room, calls):
+    with pytest.raises(ValueError, match="needs a view"):
         room.reference("day")
+    prompt = room.base_ref_prompt(view="overview", description="a sofa in the middle")
+    assert prompt.startswith("3D render of a living room. a sofa in the middle. The space")
+    accept(room.generate_ref(view="overview", aspect_ratio="1:1"))
+    assert os.path.basename(room.reference(view="overview")) == "living room_overview.png"
+    prompt = room.derived_ref_prompt(view="west", sources={"": ["overview"]})
+    assert "in the attached image 1 (view: overview). View: west. Image 1 is a model" in prompt
+    prompt = room.derived_ref_prompt(view="north", sources={"day": ["north"]})
+    assert "(view: north, day). The same view as in image 1" in prompt and "framing. The layout" in prompt
+
+
+def test_other_images_are_attached(room, calls, tmp_path):
+    photo = str(tmp_path / "wedding.png")
+    description = "the wedding photo from the attached image hangs above the bed"
+    with pytest.raises(FileNotFoundError, match="wedding.png"):
+        room.base_ref_prompt(view="overview", description=description, images=[photo])
+    Image.new("RGB", (1, 1)).save(photo)
+    room.base_ref_prompt(view="overview", description=description, images=[photo])
+    accept(room.generate_ref(view="overview", aspect_ratio="1:1"))
+    assert calls[-1]["images"] == [photo]
+
+    room.derived_ref_prompt(view="west", sources={"": ["overview"]}, images=[photo])
+    room.derived_ref_prompt(view="west")  # taken from the metadata
+    room.generate_ref(view="west", aspect_ratio="16:9")
+    assert names(calls[-1]["images"]) == ["living room_overview.png", "wedding.png"]
+    room.derived_ref_prompt(view="west", images=[])
+    room.generate_ref(view="west")
+    assert names(calls[-1]["images"]) == ["living room_overview.png"]

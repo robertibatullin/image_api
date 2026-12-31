@@ -57,4 +57,4 @@ class ObjectReferenceClient(ReferenceClientBase):
                 f"attached {photos}. {PHOTO_STYLE}")
 
     def _file_name(self, tag: str, view: str) -> str:
-        return fixed_file_name(self.name, *[label for label in (tag, view) if label])
+        return fixed_file_name(self.name, tag, view)  # unlike the base class, a view is not needed

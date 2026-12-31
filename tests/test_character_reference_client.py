@@ -362,5 +362,12 @@ def test_only_known_views(jane, tmp_path):
             call()
     with pytest.raises(ValueError, match="No side view 'front'"):
         jane.side_ref_prompt("red dress", "front")
-    with pytest.raises(ValueError, match="needs both"):
-        jane.front_ref_prompt("", "a woman")
+
+
+def test_tag_is_optional(jane, calls):
+    jane.front_ref_prompt("", "a woman")
+    accept(jane.generate_ref(view="front"))
+    assert os.path.basename(jane.reference(view="front")) == "jane_front.png"
+    jane.back_ref_prompt("")
+    jane.generate_ref(view="back")
+    assert names(calls[-1]["images"]) == ["jane_front.png"]

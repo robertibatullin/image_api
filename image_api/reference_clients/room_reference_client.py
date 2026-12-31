@@ -9,28 +9,35 @@ Usage
 
     # The base view shows the whole room from above, with its walls labelled:
     room = RoomReferenceClient(name="living room", image_dir="./living room", postimage_gallery="story_of_jane")
-    room.base_ref_prompt("day", "overview", "1940s living room, a fireplace in the north wall, two tall windows in the "
-                                          "east wall, a door in the south wall, a sofa in the middle facing north")
-    accept(room.generate_ref("day", "overview", aspect_ratio="1:1"))  # living room_day_overview.png
+    room.base_ref_prompt("", "overview", "1940s living room, a fireplace in the north wall, two tall windows in the "
+                                       "east wall, a door in the south wall, a sofa in the middle facing north")
+    accept(room.generate_ref("", "overview", aspect_ratio="1:1"))  # living room_overview.png
 
     # A photo made from it, looking at the north wall:
-    room.derived_ref_prompt("day", "north", sources={"day": ["overview"]})
+    room.derived_ref_prompt("day", "north", sources={"": ["overview"]})
     accept(room.generate_ref("day", "north", aspect_ratio="16:9"))
 
     # Another one, which should also look like the first:
-    room.derived_ref_prompt("day", "east", sources={"day": ["overview", "north"]})
+    room.derived_ref_prompt("day", "east", sources={"": ["overview"], "day": ["north"]})
     accept(room.generate_ref("day", "east", aspect_ratio="16:9"))
 
-    # The same view at another time:
+    # The same view, changed: the tag and the description tell how.
     room.derived_ref_prompt("night", "north", "the lamps are lit", sources={"day": ["north"]})
     accept(room.generate_ref("night", "north", aspect_ratio="16:9"))
 
     # A real photo, or any other image made elsewhere, as a reference:
     room.add_ref("./photos/IMG_1234.jpg", "day", "south")  # saved as living room_day_south.png
 
-The tag tells the time.  The tags and the views have any names you like, but some views have a meaning of their own:
-``overview`` as above, and with an overview among the sources, ``north``, ``east``, ``south`` and ``west`` look at the wall
-labelled so.  For any other view, say in ``description`` what is ahead, on the left and on the right.
+    # A picture that hangs in the room, attached by its path:
+    room.base_ref_prompt("", "overview", "1940s living room, on the north wall the wedding photo from the attached "
+                                         "image", images=["./scenes/wedding.png"])
+
+The tag tells the time or any other state of the room, and may be left out.  An overview only shows the layout: a tag
+given to it is used in its file name but not in the prompts, so describe the changes in ``description``.
+
+The tags and the views have any names you like, but some views have a meaning of their own: ``overview`` as above, and
+with an overview among the sources, ``north``, ``east``, ``south`` and ``west`` look at the wall labelled so.  For
+any other view, say in ``description`` what is ahead, on the left and on the right.
 
 A photo that you save as ``./living room/living room_day_north.png`` or ``.jpg`` by hand will do as well, without
 metadata.
@@ -71,28 +78,33 @@ class RoomReferenceClient(ReferenceClientBase):
         attached = self._attached(sources)
         kind, style = ("3D render", OVERVIEW_STYLE) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
         if not attached:
-            if not tag:
+            if view == OVERVIEW or not tag:
                 return f"{kind} of a {self.name}. {description}. {style}"
-            return f"{kind} of a {self.name} at {tag}. {description}. {style}"
+            return f"{kind} of a {self.name}, {tag}. {description}. {style}"
 
-        images = join([f"image {number} (view: {source_view}, time: {source_tag})"
+        images = join([f"image {number} (view: {source_view}"
+                       f"{f', {source_tag}' if source_tag and source_view != OVERVIEW else ''})"
                        for number, (source_tag, source_view) in enumerate(attached, start=1)])
         views = [source_view for _, source_view in attached]
         if view in views:
-            prompt = (f"{kind}: the {self.name} shown in the attached {images}, at another time: {tag}. "
-                      "The camera position and the framing should be exactly the same as in image "
-                      f"{views.index(view) + 1}, only the light changes. ")
+            changes = [change for change in ("" if view == OVERVIEW else tag, description) if change]
+            prompt = (f"{kind}: the {self.name} shown in the attached {images}. The same "
+                      f"{'overview' if view == OVERVIEW else 'view'} as in image "
+                      f"{views.index(view) + 1}, with exactly the same camera position and framing")
+            if changes:
+                prompt += f", changed as follows: {'. '.join(changes)}. Apart from that, the layout"
+            else:
+                prompt += ". The layout"
         else:
             prompt = f"{kind}: another view of the {self.name} shown in the attached {images}. "
-            if view == OVERVIEW:
-                prompt += f"View: {view}. "
-                if tag:
-                    prompt += f"Photo taken at {tag}. "
+            if view != OVERVIEW:
+                prompt += f"View: {view}, {tag}. " if tag else f"View: {view}. "
             if OVERVIEW in views:
                 prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
-        if description:
-            prompt += f"{capitalize_first(description)}. "
-        return (f"{prompt}The layout, all things and their places, the shapes, materials and details should be exactly "
+            if description:
+                prompt += f"{capitalize_first(description)}. "
+            prompt += "The layout"
+        return (f"{prompt}, all things and their places, the shapes, materials and details should be exactly "
                 f"the same as in the attached images. {style}")
 
     @staticmethod

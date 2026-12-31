@@ -23,6 +23,8 @@ FIXED_NAME = "fixed_name"
 def fixed_file_name(*parts: str) -> str:
     """The name of an accepted image: ``jane_red dress_front.png`` for ``("Jane", "red dress", "front")``.
 
+    Empty parts are left out: ``jane_front.png`` for ``("Jane", "", "front")``.
+
     Raises:
         ValueError: If a part contains an underscore, which only separates the parts.
     """
@@ -30,7 +32,7 @@ def fixed_file_name(*parts: str) -> str:
         if "_" in part:
             raise ValueError(f"No underscores in '{part}', please: they separate the parts of the file name.  "
                              "Use spaces.")
-    return "_".join(" ".join(part.lower().split()) for part in parts) + ".png"
+    return "_".join(" ".join(part.lower().split()) for part in parts if part) + ".png"
 
 
 def load_json(path: str) -> dict:
