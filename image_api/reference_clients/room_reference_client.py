@@ -102,11 +102,12 @@ class RoomReferenceClient(ReferenceClientBase):
                 prompt += f"View: {view}, {tag}. " if tag else f"View: {view}. "
             if OVERVIEW in views:
                 prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
-            if description:
-                prompt += f"{capitalize_first(description)}. "
             prompt += "The layout"
-        return (f"{prompt}, all things and their places, the shapes, materials and details should be exactly "
-                f"the same as in the attached images. {style}")
+        prompt += (", all things and their places, the shapes, materials and details should be exactly the same as in "
+                   "the attached images")
+        if view not in views and description:  # after the layout, as what may differ from it
+            prompt += f", apart from any additions or changes described below. {capitalize_first(description)}"
+        return f"{prompt}. {style}"
 
     @staticmethod
     def _look_from_overview(view: str, number: int) -> str:

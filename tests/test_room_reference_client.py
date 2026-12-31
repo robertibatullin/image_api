@@ -54,7 +54,9 @@ def test_other_view_from_several_sources(room, calls, tmp_path):
     prompt = room.derived_ref_prompt("day", "west", "the fireplace is ahead", sources={"day": ["north", "from the door"]})
     assert prompt.startswith("Photo: another view of the living room shown in the attached image 1 (view: north, "
                              "day) and image 2 (view: from the door, day). View: west, day. "
-                             "The fireplace is ahead. The layout")
+                             "The layout, all things and their places, the shapes, materials and details should be "
+                             "exactly the same as in the attached images, apart from any additions or changes "
+                             "described below. The fireplace is ahead. Shot on")
     with pytest.raises(ValueError, match="aspect ratio"):
         room.generate_ref("day", "west")
     room.generate_ref("day", "west", "16:9")
@@ -91,7 +93,8 @@ def test_overview(room):
     assert "NORTH at the top" in prompt and "eye level" not in prompt
     prompt = room.derived_ref_prompt("day", "overview", sources={"day": ["north"]})
     assert prompt.startswith("3D render: another view of the living room") and "View: overview" not in prompt
-    assert "(view: north, day). Cathedral with" in prompt  # the tag of the source only
+    assert "(view: north, day). The layout" in prompt  # the tag of the source only
+    assert "described below. Cathedral with an altar at the east wall. The ceiling is removed" in prompt
     assert "photo" not in prompt.lower()
 
 
