@@ -187,7 +187,7 @@ class ReferenceClientBase(ABC):
         return {"name": self.name, "tag": tag, "view": view}
 
     def _file_name(self, tag: str, view: str) -> str:
-        """The fixed name of a reference.  All methods check the tag and the view here."""
-        if not (tag and view):
-            raise ValueError(f"A reference of {self.name} needs both a tag and a view.")
+        """The fixed name of a reference."""
+        if not view:
+            raise ValueError(f"A reference of {self.name} needs a view.")
         return fixed_file_name(self.name, tag, view)

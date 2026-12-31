@@ -55,8 +55,8 @@ OVERVIEW_STYLE = (
     "floor, looking straight down in one-point perspective. The floor is in the middle of the image, and the inner "
     "sides of all four walls spread outwards from it on its four sides. Each wall is visible in full, from the floor to "
     "its top edge, with everything on it; no wall is hidden, cut off or transparent. "
-    "Just outside the top edge of each wall there is its label in plain black capital letters: NORTH at the top of the "
-    "image, EAST on the right, SOUTH at the bottom, WEST on the left. There is no other text. "
+    "Just outside the top edge of each wall there is its label: NORTH at the top of the "
+    "image, EAST on the right, SOUTH at the bottom, WEST on the left. "
     "Everything stands in its place, in true proportions, with realistic materials and colors. "
     "Plain white background around the box, even lighting, sharp focus, no people.")
 
@@ -71,7 +71,9 @@ class RoomReferenceClient(ReferenceClientBase):
         attached = self._attached(sources)
         kind, style = ("3D render", OVERVIEW_STYLE) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
         if not attached:
-            return f"{kind}: {description}. Time: {tag}. {style}"
+            if not tag:
+                return f"{kind} of a {self.name}. {description}. {style}"
+            return f"{kind} of a {self.name} at {tag}. {description}. {style}"
 
         images = join([f"image {number} (view: {source_view}, time: {source_tag})"
                        for number, (source_tag, source_view) in enumerate(attached, start=1)])
@@ -82,7 +84,10 @@ class RoomReferenceClient(ReferenceClientBase):
                       f"{views.index(view) + 1}, only the light changes. ")
         else:
             prompt = f"{kind}: another view of the {self.name} shown in the attached {images}. "
-            prompt += f"Time: {tag}. " if view == OVERVIEW else f"View: {view}. Time: {tag}. "
+            if view == OVERVIEW:
+                prompt += f"View: {view}. "
+                if tag:
+                    prompt += f"Photo taken at {tag}. "
             if OVERVIEW in views:
                 prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
         if description:
