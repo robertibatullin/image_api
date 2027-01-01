@@ -287,6 +287,37 @@ def test_scene(jane, calls, tmp_path):
     assert (saved["aspect_ratio"], saved["generated_as"]) == ("16:9", "task-4.png")
 
 
+def test_scene_combines_looks_of_a_character(jane, calls, tmp_path):
+    for tag, view in (("red dress", "back"), ("white dress", "front")):
+        (tmp_path / "jane" / f"jane_{tag}_{view}.png").touch()
+    bob = make_client(tmp_path, "Bob", "male")
+    (tmp_path / "bob" / "bob_suit_front.png").touch()
+    looks = [{"tag": "red dress", "views": ["front", "back"], "retain": ["clothing"]},
+             {"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]}]
+    scenes = SceneClient(str(tmp_path / "scenes"))
+    prompt = scenes.scene_prompt({jane: looks}, "cafe", "in a cafe")
+    assert ("Jane is the female character shown in the attached image 1 (front), image 2 (back) and image 3 (front). "
+            "Jane's face, body proportions and clothing should look exactly the same as in images 1 and 2. "
+            "Jane's hairstyle should look exactly the same as in image 3. In a cafe." in prompt)
+    assert "overall look" not in prompt  # it would contradict taking parts from different looks
+    assert metadata(tmp_path / "scenes")["cafe.png"]["characters"] == {"Jane": looks}
+    scenes.generate_scene([jane], "cafe", "16:9")
+    assert names(calls[-1]["images"]) == ["jane_red dress_front.png", "jane_red dress_back.png",
+                                          "jane_white dress_front.png"]
+
+    prompt = scenes.scene_prompt({jane: looks, bob: {"tag": "suit", "views": ["front"]}}, "joke", "Bob tells a joke")
+    assert "Bob is the male character shown in the attached image 4 (front). Bob tells a joke." in prompt
+    assert "Keep the face, body proportions and overall look of Bob exactly the same." in prompt
+
+
+def test_second_look_in_a_scene_needs_something_to_retain(jane, tmp_path):
+    (tmp_path / "jane" / "jane_white dress_front.png").touch()
+    looks = [{"tag": "red dress", "views": ["front"]}, {"tag": "white dress", "views": ["front"]}]
+    with pytest.raises(ValueError, match="white dress"):
+        SceneClient(str(tmp_path / "scenes")).scene_prompt({jane: looks}, "cafe", "in a cafe")
+    assert not (tmp_path / "scenes" / "metadata.json").exists()
+
+
 def test_metadata_built_from_file_names(calls, tmp_path):
     jane = make_client(tmp_path, "Jane", "female")
     (tmp_path / "jane" / "jane_red dress_front.png").touch()

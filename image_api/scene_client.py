@@ -15,6 +15,12 @@ Usage
     scene = scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
     accept(scene)  # if you like it: renames the file to night cafe.png.  Else generate it again.
 
+To combine several looks of a character, list them and say what to retain from each.  As in the ``sources`` of a
+reference, the face and the body proportions are always retained from the first one, whose ``retain`` may be left out::
+
+    characters = {jane: [{"tag": "red dress", "views": ["front", "back"], "retain": ["clothing"]},
+                         {"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]}]}
+
 ``objects`` are the things, rooms, areas and buildings with reference images of their own, see
 ``ObjectReferenceClient``.  Call them by their names in ``description``.  For a scene without characters, pass
 ``{}`` for them::
@@ -72,7 +78,23 @@ def _reference_paths(client: ReferenceClientBase, look: list[str] | dict) -> lis
     return [client.reference(tag, view) for view in views]
 
 
-def _build_prompt(characters: dict[CharacterReferenceClient, dict],
+def _looks(look: dict | list[dict]) -> list[dict]:
+    """The looks of a character to combine, often a single one."""
+    return [look] if isinstance(look, dict) else look
+
+
+def _character_paths(client: CharacterReferenceClient, look: dict | list[dict]) -> list[str]:
+    """Like ``_reference_paths``, for all looks of a character."""
+    return [path for one in _looks(look) for path in _reference_paths(client, one)]
+
+
+def _is_combined(look: dict | list[dict]) -> bool:
+    """Whether the prompt has to say what to retain from each look, instead of the overall look."""
+    looks = _looks(look)
+    return len(looks) > 1 or any(one.get("retain") for one in looks)
+
+
+def _build_prompt(characters: dict[CharacterReferenceClient, dict | list[dict]],
                   objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict],
                   description: str) -> str:
     """The prompt for a scene, not framed yet, without checking that the reference images exist."""
@@ -80,10 +102,23 @@ def _build_prompt(characters: dict[CharacterReferenceClient, dict],
     number = 0
     for client, look in characters.items():
         images = []
-        for view in look["views"]:
-            number += 1
-            images.append(f"image {number} ({view})")
+        retained = []
+        for one in _looks(look):
+            numbers = []
+            for view in one["views"]:
+                number += 1
+                numbers.append(str(number))
+                images.append(f"image {number} ({view})")
+            retain = one.get("retain", [])
+            if not retained:
+                retain = ["face", "body proportions", *retain]
+            elif not retain:
+                raise ValueError(f"Nothing to retain from '{one['tag']}' of {client.name}: name it or leave it out.")
+            retained.append(f"{client.name}'s {join(retain)} should look exactly the same as in "
+                            f"{'image' if len(numbers) == 1 else 'images'} {join(numbers)}.")
         sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(images)}.")
+        if _is_combined(look):
+            sentences += retained
     character_images = number
     for client, look in objects.items():
         tag, views = _tag_and_views(look)
@@ -100,10 +135,15 @@ def _build_prompt(characters: dict[CharacterReferenceClient, dict],
         attached += " " + join([str(n) for n in range(1, character_images + 1)])
     if len(characters) > 1:
         sentences.append(f"Take only the characters from the attached {attached}, not their poses or the white backdrop.")
-        sentences.append("Keep the face, body proportions and overall look of each character exactly the same.")
+        kept = "each character"
     elif characters:
         sentences.append(f"Take only the character from the attached {attached}, not the pose or the white backdrop.")
-        sentences.append("Keep the face, body proportions and overall look of the character exactly the same.")
+        kept = "the character"
+    whole = [client.name for client, look in characters.items() if not _is_combined(look)]
+    if whole:
+        if len(whole) < len(characters):
+            kept = join(whole)
+        sentences.append(f"Keep the face, body proportions and overall look of {kept} exactly the same.")
     for client in objects:
         sentences.append(f"Keep the shapes, materials, colors and details of {client.name} exactly the same.")
     return " ".join(sentences)
@@ -121,7 +161,7 @@ class SceneClient:
     image_dir: str
     resolution: str = "1k"
 
-    def scene_prompt(self, characters: dict[CharacterReferenceClient, dict], name: str,
+    def scene_prompt(self, characters: dict[CharacterReferenceClient, dict | list[dict]], name: str,
                      description: str | None = None,
                      image_genre: str | None = None, image_era: str | None = None,
                      objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict] | None = None
@@ -130,7 +170,9 @@ class SceneClient:
 
         Args:
             characters:  The look and the views to attach for each character:
-                         ``{jane: {"tag": "red dress", "views": ["front", "back"]}}``.
+                         ``{jane: {"tag": "red dress", "views": ["front", "back"]}}``.  Or several looks, with what
+                         to retain from each: ``{jane: [{"tag": "red dress", "views": ["front"], "retain":
+                         ["clothing"]}, {"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]}]}``.
             name:        The name of the scene, which its file name is made from.
             description: What happens in the scene.  With several characters, call them by their names.  If None,
                          taken from the metadata of the scene.
@@ -148,7 +190,8 @@ class SceneClient:
 
         Raises:
             ValueError: If there is no description, neither given nor saved, there are neither characters nor objects,
-                        the objects of the saved scene are not given, or ``framing.frame`` refuses the genre or the era.
+                        the objects of the saved scene are not given, a look other than the first has nothing to retain,
+                        or ``framing.frame`` refuses the genre or the era.
             FileNotFoundError: If a character or an object has no such reference image.
         """
         file_name = fixed_file_name(name)
@@ -165,8 +208,10 @@ class SceneClient:
         objects = objects or {}
         if not (characters or objects):
             raise ValueError(f"Give the characters or the objects of the scene '{name}'.")
-        for client, look in [*characters.items(), *objects.items()]:
-            _reference_paths(client, look)  # raises if missing
+        for client, look in characters.items():
+            _character_paths(client, look)  # raises if missing
+        for client, look in objects.items():
+            _reference_paths(client, look)
         prompt = frame(_build_prompt(characters, objects, description), image_genre, image_era)
         save_prompt_metadata(self.image_dir, file_name, {
             "description": description, "characters": {client.name: look for client, look in characters.items()},
@@ -202,7 +247,7 @@ class SceneClient:
         clients = {client.name: client for client in characters}
         object_clients = {client.name: client for client in objects}
         # In the saved order, which the image numbers in the prompt follow.
-        references = [(clients[character], _reference_paths(clients[character], look))
+        references = [(clients[character], _character_paths(clients[character], look))
                       for character, look in metadata["characters"].items()]
         references += [(object_clients[thing], _reference_paths(object_clients[thing], look))
                        for thing, look in metadata.get("objects", {}).items()]
