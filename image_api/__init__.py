@@ -1,6 +1,7 @@
 from image_api.framing import frame
 from image_api.helpers import (
     accept,
+    capitalize_first,
     fixed_file_name,
     generate,
     join,
@@ -13,6 +14,7 @@ from image_api.helpers import (
 )
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_clients import (
+    AreaReferenceClient,
     CharacterReferenceClient,
     ObjectReferenceClient,
     ReferenceClientBase,
@@ -21,6 +23,7 @@ from image_api.reference_clients import (
 from image_api.scene_client import SceneClient
 
 __all__ = [
+    "AreaReferenceClient",
     "CharacterReferenceClient",
     "ImageWebAPIClient",
     "ObjectReferenceClient",
@@ -28,6 +31,7 @@ __all__ = [
     "RoomReferenceClient",
     "SceneClient",
     "accept",
+    "capitalize_first",
     "fixed_file_name",
     "frame",
     "generate",

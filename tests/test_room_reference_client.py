@@ -140,3 +140,19 @@ def test_other_images_are_attached(room, calls, tmp_path):
     room.derived_ref_prompt(view="west", images=[])
     room.generate_ref(view="west")
     assert names(calls[-1]["images"]) == ["living room_overview.png"]
+
+
+def test_overview_from_a_plan(room, calls, tmp_path):
+    drawing = str(tmp_path / "drawing.jpg")
+    Image.new("RGB", (1, 1)).save(drawing)
+    room.add_ref(drawing, view="plan")
+    prompt = room.derived_ref_prompt(view="overview", description="wooden floor", sources={"": ["plan"]})
+    assert prompt.startswith(
+        "3D render: another view of the living room shown in the attached image 1 (view: plan). The layout, all things "
+        "and their places should be exactly the same as in the attached images, apart from any additions or changes "
+        "described below. Wooden floor. Image 1 is a drawn plan, with the north at the top: take only the layout")
+    assert "captions and dimensions. The ceiling is removed" in prompt
+    room.generate_ref(view="overview", aspect_ratio="1:1")
+    assert names(calls[-1]["images"]) == ["living room_plan.png"]
+    prompt = room.derived_ref_prompt(view="overview", sources={"day": ["north"], "": ["plan"]})
+    assert "places, the shapes, materials and details should" in prompt and "Image 2 is a drawn plan" in prompt

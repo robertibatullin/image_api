@@ -4,8 +4,7 @@ Usage
 -----
 ::
 
-    from image_api.helpers import accept
-    from image_api.reference_clients.room_reference_client import RoomReferenceClient
+    from image_api import RoomReferenceClient, accept
 
     # The base view shows the whole room from above, with its walls labelled:
     room = RoomReferenceClient(name="living room", image_dir="./living room", postimage_gallery="story_of_jane")
@@ -32,12 +31,17 @@ Usage
     room.base_ref_prompt("", "overview", "1940s living room, on the north wall the wedding photo from the attached "
                                          "image", images=["./scenes/wedding.png"])
 
+    # An overview made from a drawn plan, with its north at the top, instead of a description of the layout:
+    room.add_ref("./drawings/plan.jpg", view="plan")  # saved as living room_plan.png
+    room.derived_ref_prompt("", "overview", "1940s furniture, wooden floor", sources={"": ["plan"]})
+
 The tag tells the time or any other state of the room, and may be left out.  An overview only shows the layout: a tag
 given to it is used in its file name but not in the prompts, so describe the changes in ``description``.
 
-The tags and the views have any names you like, but some views have a meaning of their own: ``overview`` as above, and
-with an overview among the sources, ``north``, ``east``, ``south`` and ``west`` look at the wall labelled so.  For
-any other view, say in ``description`` what is ahead, on the left and on the right.
+The tags and the views have any names you like, but some views have a meaning of their own: ``overview`` and
+``plan`` as above, and with an overview among the sources, ``north``, ``east``, ``south`` and ``west`` look at the wall
+labelled so.  Only the layout is taken from a plan: say in ``description`` how everything looks.  For any other
+view, say in ``description`` what is ahead, on the left and on the right.
 
 A photo that you save as ``./living room/living room_day_north.png`` or ``.jpg`` by hand will do as well, without
 metadata.
@@ -51,6 +55,9 @@ from image_api.reference_clients.reference_client_base import ReferenceClientBas
 
 OVERVIEW = "overview"
 """The view of the whole room from above, best made first."""
+
+PLAN = "plan"
+"""The view of a drawn plan, added with ``add_ref``.  Its top is the north."""
 
 WALLS = ("north", "east", "south", "west")
 """The labels of the walls in an overview, clockwise from the top of the image."""
@@ -73,9 +80,11 @@ class RoomReferenceClient(ReferenceClientBase):
     The arguments are those of ``ReferenceClientBase``.
     """
 
+    overview_style = OVERVIEW_STYLE
+
     def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
         attached = self._attached(sources)
-        kind, style = ("3D render", OVERVIEW_STYLE) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
+        kind, style = ("3D render", self.overview_style) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
         if not attached:
             if view == OVERVIEW:  # the camera first: after a long description the model neglects it
                 return f"{kind} of a {self.name}. {style} {capitalize_first(description)}."
@@ -103,10 +112,16 @@ class RoomReferenceClient(ReferenceClientBase):
             if OVERVIEW in views:
                 prompt += self._look_from_overview(view, views.index(OVERVIEW) + 1)
             prompt += "The layout"
-        prompt += (", all things and their places, the shapes, materials and details should be exactly the same as in "
-                   "the attached images")
+        prompt += ", all things and their places"
+        if any(source_view != PLAN for source_view in views):  # a plan does not show them
+            prompt += ", the shapes, materials and details"
+        prompt += " should be exactly the same as in the attached images"
         if view not in views and description:  # after the layout, as what may differ from it
             prompt += f", apart from any additions or changes described below. {capitalize_first(description)}"
+        for number, source_view in enumerate(views, start=1):
+            if source_view == PLAN:
+                prompt += (f". Image {number} is a drawn plan, with the north at the top: take only the layout and the "
+                           "proportions from it, without its lines, symbols, captions and dimensions")
         return f"{prompt}. {style}"
 
     @staticmethod

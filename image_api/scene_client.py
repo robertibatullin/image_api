@@ -4,9 +4,7 @@ Usage
 -----
 ::
 
-    from image_api.helpers import accept
-    from image_api.reference_clients.character_reference_client import CharacterReferenceClient
-    from image_api.scene_client import SceneClient
+    from image_api import CharacterReferenceClient, SceneClient, accept
 
     jane = CharacterReferenceClient(name="Jane", image_dir="./jane", postimage_gallery="story_of_jane", gender="female")
     scenes = SceneClient(image_dir="./scenes")
@@ -17,16 +15,17 @@ Usage
     scene = scenes.generate_scene(characters, name="night cafe", aspect_ratio="16:9")
     accept(scene)  # if you like it: renames the file to night cafe.png.  Else generate it again.
 
-``objects`` are the things, rooms and buildings with reference images of their own, see ``ObjectReferenceClient``.  Call
-them by their names in ``description``.  For a scene without characters, pass ``{}`` for them::
+``objects`` are the things, rooms, areas and buildings with reference images of their own, see
+``ObjectReferenceClient``.  Call them by their names in ``description``.  For a scene without characters, pass
+``{}`` for them::
 
     kitchen = ObjectReferenceClient(name="kitchen", image_dir="./kitchen", postimage_gallery="story_of_jane")
     objects = {kitchen: ["from the door", "from the window"]}
     scenes.scene_prompt(characters, name="breakfast", description="Jane has breakfast in the kitchen", objects=objects)
     scenes.generate_scene(characters, name="breakfast", aspect_ratio="16:9", objects=objects)
 
-A plain list of views has the empty tag.  With a tag, as for a room (``RoomReferenceClient``), give them like the look
-of a character::
+A plain list of views has the empty tag.  With a tag, as for a room (``RoomReferenceClient``) or an area
+(``AreaReferenceClient``), give them like the look of a character::
 
     objects = {living_room: {"tag": "night", "views": ["north"]}, kitchen: ["from the door"]}
 

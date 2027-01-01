@@ -6,7 +6,7 @@ Usage
 -----
 ::
 
-    from image_api.image_web_api_client import ImageWebAPIClient
+    from image_api import ImageWebAPIClient
 
     client = ImageWebAPIClient(postimages_gallery="references", destination_dir="images")
     image = client.get_image_nanobanana("nano-banana-2-1", prompt, aspect_ratio="3:4")

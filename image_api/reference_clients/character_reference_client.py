@@ -4,8 +4,7 @@ Usage
 -----
 ::
 
-    from image_api.helpers import accept
-    from image_api.reference_clients.character_reference_client import CharacterReferenceClient
+    from image_api import CharacterReferenceClient, accept
 
     jane = CharacterReferenceClient(name="Jane", image_dir="./jane", postimage_gallery="story_of_jane", gender="female")
     prompt = jane.front_ref_prompt(tag="red dress", description="30-years old blonde woman in a red dress")

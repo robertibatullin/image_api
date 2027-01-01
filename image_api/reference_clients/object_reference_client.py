@@ -4,8 +4,7 @@ Usage
 -----
 ::
 
-    from image_api.helpers import accept
-    from image_api.reference_clients.object_reference_client import ObjectReferenceClient
+    from image_api import ObjectReferenceClient, accept
 
     car = ObjectReferenceClient(name="Jane's car", image_dir="./car", postimage_gallery="story_of_jane")
     car.base_ref_prompt(view="front", description="red 1940s convertible, seen from the front")
