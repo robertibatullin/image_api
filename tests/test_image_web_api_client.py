@@ -128,6 +128,28 @@ def test_dead_link_is_uploaded_again(web, client, tmp_path, monkeypatch, size):
     assert len(web.posts) == 2
 
 
+@pytest.mark.parametrize("timeouts", [web_api.LINK_CHECK_TRIES - 1, web_api.LINK_CHECK_TRIES])
+def test_link_that_times_out_is_tried_again(web, client, tmp_path, monkeypatch, timeouts):
+    tries = []
+
+    def head(url, **kwargs):
+        tries.append(url)
+        if len(tries) <= timeouts:
+            raise requests.ConnectTimeout()
+        return web.head(url)
+
+    path = image_file(tmp_path, "a")
+    urls = client.upload_to_postimages(path)
+    monkeypatch.setattr(web_api.requests, "head", head)
+    if timeouts < web_api.LINK_CHECK_TRIES:
+        assert client.upload_to_postimages(path) == urls
+    else:
+        with pytest.raises(requests.ConnectTimeout):
+            client.upload_to_postimages(path)
+    assert len(tries) == web_api.LINK_CHECK_TRIES
+    assert len(web.posts) == 1
+
+
 def test_same_name_in_another_gallery_is_uploaded(web, client, tmp_path):
     path = image_file(tmp_path, "a")
     client.upload_to_postimages(path)

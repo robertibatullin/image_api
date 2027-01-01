@@ -71,6 +71,10 @@ POSTIMAGES_CLIENT_FIELDS = {
 """The client identification postimages requires: it refuses an upload without it.  The API is undocumented; these
 constants are the ones its open-source clients send, not secrets of an account."""
 
+LINK_CHECK_TRIES = 3
+"""How many times to try an uploaded image's URL: a server of i.postimg.cc ignored over half of the new HTTPS
+connections in January 2027."""
+
 UPLOADS_FILE = "postimages_uploads.json"
 """The record of the uploaded images: gallery -> image name -> the file's hash and direct URL."""
 
@@ -109,6 +113,7 @@ class ImageWebAPIClient:
 
         Raises:
             requests.HTTPError: If the request fails.
+            requests.Timeout: If postimages does not answer.
             RuntimeError: If a key is not saved, or postimages refuses an image (a bad key, an unsupported file).
         """
         api_key = self._load_api_key(POSTIMAGES_KEYRING_SERVICE)
@@ -123,7 +128,7 @@ class ImageWebAPIClient:
             sha256 = hashlib.sha256(content).hexdigest()
             gallery_name = name.replace("_", "-").replace(" ", "-")  # postimages renames the images so
             uploaded = uploads.get(gallery_name)
-            if uploaded and requests.head(uploaded["url"], timeout=60).status_code == 404:
+            if uploaded and self._is_dead_link(uploaded["url"]):
                 print(f"No image at {uploaded['url']} any more.")
                 uploaded = None
             if uploaded and (uploaded["sha256"] == sha256 or not self._confirm_replacing(path, uploaded["url"])):
@@ -137,6 +142,17 @@ class ImageWebAPIClient:
             save_json(record_path, record)
             print(f"Image {path} uploaded successfully to postimages. Web link: {url}")
         return urls
+
+    @staticmethod
+    def _is_dead_link(url: str) -> bool:
+        """Whether ``url`` answers 404, tried up to ``LINK_CHECK_TRIES`` times if it does not answer."""
+        for attempt in range(1, LINK_CHECK_TRIES + 1):
+            try:
+                return requests.head(url, timeout=60).status_code == 404
+            except requests.Timeout:
+                print(f"No answer from {url} (try {attempt} of {LINK_CHECK_TRIES}).")
+                if attempt == LINK_CHECK_TRIES:
+                    raise
 
     def _post_to_postimages(self, api_key: str, path: str, content: bytes, gallery_name: str) -> str:
         """Upload ``content``, read from ``path``, under ``gallery_name`` and return its direct URL."""
