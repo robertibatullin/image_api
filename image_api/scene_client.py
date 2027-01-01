@@ -26,14 +26,13 @@ reference, the face and the body proportions are always retained from the first 
 ``{}`` for them::
 
     kitchen = ObjectReferenceClient(name="kitchen", image_dir="./kitchen", postimage_gallery="story_of_jane")
-    objects = {kitchen: ["from the door", "from the window"]}
+    objects = {kitchen: {"views": ["from the door", "from the window"]}}
     scenes.scene_prompt(characters, name="breakfast", description="Jane has breakfast in the kitchen", objects=objects)
     scenes.generate_scene(characters, name="breakfast", aspect_ratio="16:9", objects=objects)
 
-A plain list of views has the empty tag.  With a tag, as for a room (``RoomReferenceClient``) or an area
-(``AreaReferenceClient``), give them like the look of a character::
+They are given like the characters, but without ``retain``.  An empty tag may be left out::
 
-    objects = {living_room: {"tag": "night", "views": ["north"]}, kitchen: ["from the door"]}
+    objects = {living_room: {"tag": "night", "views": ["north"]}, kitchen: {"views": ["from the door"]}}
 
 ``image_genre`` and ``image_era`` frame the prompt, see ``framing``::
 
@@ -62,71 +61,41 @@ from image_api.helpers import (
 )
 from image_api.image_web_api_client import ImageWebAPIClient
 from image_api.reference_clients.character_reference_client import CharacterReferenceClient
-from image_api.reference_clients.object_reference_client import ObjectReferenceClient
 from image_api.reference_clients.reference_client_base import ReferenceClientBase
-from image_api.reference_clients.room_reference_client import RoomReferenceClient
 
 
-def _tag_and_views(look: list[str] | dict) -> tuple[str, list[str]]:
-    """The tag and the views to attach.  A plain list of views has the empty tag."""
-    return (look["tag"], look["views"]) if isinstance(look, dict) else ("", look)
-
-
-def _reference_paths(client: ReferenceClientBase, look: list[str] | dict) -> list[str]:
-    """The paths of the images to attach, in the order of their numbers in the prompt."""
-    tag, views = _tag_and_views(look)
-    return [client.reference(tag, view) for view in views]
-
-
-def _looks(look: dict | list[dict]) -> list[dict]:
-    """The looks of a character to combine, often a single one."""
-    return [look] if isinstance(look, dict) else look
-
-
-def _character_paths(client: CharacterReferenceClient, look: dict | list[dict]) -> list[str]:
-    """Like ``_reference_paths``, for all looks of a character."""
-    return [path for one in _looks(look) for path in _reference_paths(client, one)]
-
-
-def _is_combined(look: dict | list[dict]) -> bool:
+def _is_combined(looks: list[dict]) -> bool:
     """Whether the prompt has to say what to retain from each look, instead of the overall look."""
-    looks = _looks(look)
-    return len(looks) > 1 or any(one.get("retain") for one in looks)
+    return len(looks) > 1 or any(look["retain"] for look in looks)
 
 
-def _build_prompt(characters: dict[CharacterReferenceClient, dict | list[dict]],
-                  objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict],
-                  description: str) -> str:
+def _build_prompt(characters: dict[CharacterReferenceClient, list[dict]],
+                  objects: dict[ReferenceClientBase, list[dict]], description: str) -> str:
     """The prompt for a scene, not framed yet, without checking that the reference images exist."""
     sentences = []
     number = 0
-    for client, look in characters.items():
+    for client, looks in characters.items():
         images = []
         retained = []
-        for one in _looks(look):
+        for look, retain in zip(looks, client.retained(looks)):
             numbers = []
-            for view in one["views"]:
+            for view in look["views"]:
                 number += 1
                 numbers.append(str(number))
                 images.append(f"image {number} ({view})")
-            retain = one.get("retain", [])
-            if not retained:
-                retain = ["face", "body proportions", *retain]
-            elif not retain:
-                raise ValueError(f"Nothing to retain from '{one['tag']}' of {client.name}: name it or leave it out.")
             retained.append(f"{client.name}'s {join(retain)} should look exactly the same as in "
                             f"{'image' if len(numbers) == 1 else 'images'} {join(numbers)}.")
         sentences.append(f"{client.name} is the {client.gender} character shown in the attached {join(images)}.")
-        if _is_combined(look):
+        if _is_combined(looks):
             sentences += retained
     character_images = number
-    for client, look in objects.items():
-        tag, views = _tag_and_views(look)
+    for client, looks in objects.items():
         images = []
-        for view in views:
-            number += 1
-            label = ", ".join(label for label in (tag, view) if label)
-            images.append(f"image {number} ({label})" if label else f"image {number}")
+        for look in looks:
+            for view in look["views"]:
+                number += 1
+                label = ", ".join(label for label in (look["tag"], view) if label)
+                images.append(f"image {number} ({label})" if label else f"image {number}")
         sentences.append(f"{capitalize_first(client.name)} is shown in the attached {join(images)}.")
     sentences.append(f"{capitalize_first(description)}.")
 
@@ -139,7 +108,7 @@ def _build_prompt(characters: dict[CharacterReferenceClient, dict | list[dict]],
     elif characters:
         sentences.append(f"Take only the character from the attached {attached}, not the pose or the white backdrop.")
         kept = "the character"
-    whole = [client.name for client, look in characters.items() if not _is_combined(look)]
+    whole = [client.name for client, looks in characters.items() if not _is_combined(looks)]
     if whole:
         if len(whole) < len(characters):
             kept = join(whole)
@@ -164,8 +133,7 @@ class SceneClient:
     def scene_prompt(self, characters: dict[CharacterReferenceClient, dict | list[dict]], name: str,
                      description: str | None = None,
                      image_genre: str | None = None, image_era: str | None = None,
-                     objects: dict[ObjectReferenceClient | RoomReferenceClient, list[str] | dict] | None = None
-                     ) -> str:
+                     objects: dict[ReferenceClientBase, dict | list[dict]] | None = None) -> str:
         """Build and save the prompt for a scene.
 
         Args:
@@ -180,8 +148,8 @@ class SceneClient:
                          taken from the metadata of the scene, or ``photo``.
             image_era:   ``2010s``, ``1940s``..., or ``-`` for a contemporary image.  If None, taken from the metadata
                          of the scene, or ``-``.
-            objects:     The views to attach for each object: ``{kitchen: ["from the door", "from the window"]}``, or with
-                         a tag: ``{living_room: {"tag": "night", "views": ["north"]}}``.
+            objects:     The look or the looks of each object, like ``characters`` but without ``retain``:
+                         ``{living_room: {"tag": "night", "views": ["north"]}, kitchen: {"views": ["from the door"]}}``.
                          They are not taken from the metadata: a scene saved with objects needs them again, or ``{}``
                          to drop them.
 
@@ -190,8 +158,9 @@ class SceneClient:
 
         Raises:
             ValueError: If there is no description, neither given nor saved, there are neither characters nor objects,
-                        the objects of the saved scene are not given, a look other than the first has nothing to retain,
-                        or ``framing.frame`` refuses the genre or the era.
+                        the objects of the saved scene are not given, a look is not allowed, a look other
+                        than the first one of a character has nothing to retain, or ``framing.frame`` refuses the
+                        genre or the era.
             FileNotFoundError: If a character or an object has no such reference image.
         """
         file_name = fixed_file_name(name)
@@ -205,23 +174,24 @@ class SceneClient:
         if objects is None and saved.get("objects"):
             raise ValueError(f"The scene '{name}' was saved with {join(list(saved['objects']))}: "
                              "give the objects again, or {} to drop them.")
-        objects = objects or {}
+        characters = {client: client.looks(looks) for client, looks in characters.items()}
+        objects = {client: client.looks(looks) for client, looks in (objects or {}).items()}
         if not (characters or objects):
             raise ValueError(f"Give the characters or the objects of the scene '{name}'.")
-        for client, look in characters.items():
-            _character_paths(client, look)  # raises if missing
-        for client, look in objects.items():
-            _reference_paths(client, look)
+        for client, looks in [*characters.items(), *objects.items()]:
+            if not looks:
+                raise ValueError(f"Give the looks of {client.name} in the scene '{name}'.")
+            client.reference_paths(looks)  # raises if missing
         prompt = frame(_build_prompt(characters, objects, description), image_genre, image_era)
         save_prompt_metadata(self.image_dir, file_name, {
-            "description": description, "characters": {client.name: look for client, look in characters.items()},
-            "objects": {client.name: look for client, look in objects.items()},
+            "description": description, "characters": {client.name: looks for client, looks in characters.items()},
+            "objects": {client.name: looks for client, looks in objects.items()},
             "image_genre": image_genre, "image_era": image_era, "prompt": prompt})
         return prompt
 
     def generate_scene(self, characters: Iterable[CharacterReferenceClient], name: str,
                        aspect_ratio: str | None = None, model: str | None = None,
-                       objects: Iterable[ObjectReferenceClient | RoomReferenceClient] = ()) -> Image.Image:
+                       objects: Iterable[ReferenceClientBase] = ()) -> Image.Image:
         """Generate a scene from its saved prompt and the images of its characters and objects.  A paid call.
 
         Args:
@@ -247,10 +217,10 @@ class SceneClient:
         clients = {client.name: client for client in characters}
         object_clients = {client.name: client for client in objects}
         # In the saved order, which the image numbers in the prompt follow.
-        references = [(clients[character], _character_paths(clients[character], look))
-                      for character, look in metadata["characters"].items()]
-        references += [(object_clients[thing], _reference_paths(object_clients[thing], look))
-                       for thing, look in metadata.get("objects", {}).items()]
+        references = [(clients[character], clients[character].reference_paths(looks))
+                      for character, looks in metadata["characters"].items()]
+        references += [(object_clients[thing], object_clients[thing].reference_paths(looks))
+                       for thing, looks in metadata.get("objects", {}).items()]
         # Each one's own client uploads its references: it knows which of them are in the gallery already.
         urls = [url for client, paths in references for url in client.web_client.upload_to_postimages(*paths)]
         web_client = ImageWebAPIClient(references[0][0].postimage_gallery, self.image_dir, self.resolution)

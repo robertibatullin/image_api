@@ -3,6 +3,11 @@
 A reference of any kind has a name, a tag and a view, which its file name consists of: ``<name>_<tag>_<view>.png``.
 An empty tag is left out: ``<name>_<view>.png``.
 
+The references to attach are given everywhere in the same way, as the ``sources`` of another reference and as the
+``characters`` and the ``objects`` of a scene: a look, ``{"tag": "day", "views": ["north", "west"]}``, or a list of
+looks.  The tag may be left out if it is empty.  For a character, ``"retain": ["clothing"]`` tells what to take from
+the look.
+
 The order of the arguments is defined here and is the same in all subclasses.  What a subclass adds is keyword-only.
 """
 
@@ -33,6 +38,9 @@ class ReferenceClientBase(ABC):
         resolution:        ``1k``, ``2k``..., as the model takes it.
     """
 
+    can_retain = False
+    """Whether the looks may tell what to retain from them."""
+
     def __init__(self, name: str, image_dir: str, postimage_gallery: str, resolution: str = "1k"):
         self.name = name
         self.image_dir = image_dir
@@ -42,7 +50,7 @@ class ReferenceClientBase(ABC):
         self.web_client = ImageWebAPIClient(postimage_gallery, image_dir, resolution)
 
     def base_ref_prompt(self, tag: str = "", view: str = "", description: str | None = None,
-                        sources: dict[str, list[str]] | None = None, images: list[str] | None = None) -> str:
+                        sources: dict | list[dict] | None = None, images: list[str] | None = None) -> str:
         """Build and save the prompt for a reference made from a description, which others can be derived from.
 
         Args:
@@ -60,7 +68,8 @@ class ReferenceClientBase(ABC):
             The prompt.
 
         Raises:
-            ValueError: If there is no description, neither given nor saved, or the tag or the view is not allowed.
+            ValueError: If there is no description, neither given nor saved, or the tag, the view or a source is not
+                        allowed.
             FileNotFoundError: If a source or one of ``images`` does not exist.
         """
         file_name = self._file_name(tag, view)
@@ -73,7 +82,7 @@ class ReferenceClientBase(ABC):
         return prompt
 
     def derived_ref_prompt(self, tag: str = "", view: str = "", description: str | None = None,
-                           sources: dict[str, list[str]] | None = None, images: list[str] | None = None) -> str:
+                           sources: dict | list[dict] | None = None, images: list[str] | None = None) -> str:
         """Build and save the prompt for a reference made from other ones.
 
         Args:
@@ -81,21 +90,22 @@ class ReferenceClientBase(ABC):
             view:        As for ``base_ref_prompt``.
             description: Only what the attached images don't show, if anything.  If None, taken from the metadata of
                          this reference, where you can edit it; ``""`` drops the saved one.
-            sources:     The references to attach.  By their tags, the views to attach: ``{"day": ["north", "west"]}``;
-                         for a character, what to retain from its front view: ``{"red dress": ["shoes"]}``.  If None,
-                         taken from the metadata too; ``{}`` drops the saved ones.
+            sources:     The references to attach, a look or a list of looks: ``{"tag": "day", "views": ["north",
+                         "west"]}``; for a character also what to retain: ``{"tag": "red dress", "views": ["front"],
+                         "retain": ["shoes"]}``.  If None, taken from the metadata too; ``[]`` drops the saved ones.
             images:      As for ``base_ref_prompt``.
 
         Returns:
             The prompt.
 
         Raises:
-            ValueError: If there are no sources, neither given nor saved, or the tag or the view is not allowed.
+            ValueError: If there are no sources, neither given nor saved, or the tag, the view or a source is not
+                        allowed.
             FileNotFoundError: If a source or one of ``images`` does not exist.
         """
         file_name = self._file_name(tag, view)
         description, sources, images = self._given_or_saved(file_name, description, sources, images)
-        if not self._attached(sources):
+        if not sources:
             raise ValueError(f"Give the sources of {self.name}: a derived reference is made from other ones.")
         prompt = self._build_prompt(tag, view, description, sources)
         self._image_paths(sources, images)  # raises if missing
@@ -162,38 +172,65 @@ class ReferenceClientBase(ABC):
         raise FileNotFoundError(f"No image {file_name} of {self.name}: generate and accept it, or add your own with "
                                 f"add_ref, or save your photo as {path} (or .jpg)")
 
-    @abstractmethod
-    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
-        """The prompt for a reference, without checking that the images of the sources exist."""
+    def looks(self, looks: dict | list[dict]) -> list[dict]:
+        """A look or a list of looks as a list, each with its tag, views and what to retain.
 
-    def _given_or_saved(self, file_name: str, description: str | None, sources: dict[str, list[str]] | None,
-                        images: list[str] | None) -> tuple[str, dict[str, list[str]], list[str]]:
+        Raises:
+            ValueError: If one is not a look, has no views, or tells what to retain though ``can_retain`` is False.
+        """
+        checked = []
+        for look in [looks] if isinstance(looks, dict) else looks:
+            if not (isinstance(look, dict) and look.keys() <= {"tag", "views", "retain"} and look.get("views")
+                    and isinstance(look["views"], list) and isinstance(look.get("retain", []), list)):
+                raise ValueError(f"Not a look of {self.name}: {look}.  Give it as {{'tag': ..., 'views': [...]}}.  "
+                                 "If it is from the metadata of an older version, run "
+                                 "'python -m image_api.convert_metadata <directory>'.")
+            if look.get("retain") and not self.can_retain:
+                raise ValueError(f"'retain' is only for characters: tell in the description what to take from the "
+                                 f"images of {self.name}.")
+            checked.append({"tag": look.get("tag", ""), "views": look["views"], "retain": look.get("retain", [])})
+        return checked
+
+    def reference_paths(self, looks: dict | list[dict]) -> list[str]:
+        """The paths of the images of the looks, in the order of their numbers in the prompt.
+
+        Raises:
+            ValueError: As ``looks``, or if a tag or a view is not allowed.
+            FileNotFoundError: If one of the images does not exist.
+        """
+        return [self.reference(look["tag"], view) for look in self.looks(looks) for view in look["views"]]
+
+    @abstractmethod
+    def _build_prompt(self, tag: str, view: str, description: str, sources: list[dict]) -> str:
+        """The prompt for a reference, without checking that the images of the sources exist.
+
+        ``sources`` are as ``looks`` returns them.
+        """
+
+    def _given_or_saved(self, file_name: str, description: str | None, sources: dict | list[dict] | None,
+                        images: list[str] | None) -> tuple[str, list[dict], list[str]]:
         """The description, the sources and the other images, each taken from the metadata if None, or else empty."""
         saved = load_metadata(self.image_dir, file_name)
         if description is None:
             description = saved.get("description", "")
         if sources is None:
-            sources = saved.get("sources", {})
+            sources = saved.get("sources", [])
         if images is None:
             images = saved.get("images", [])
-        return description, sources, images
+        return description, self.looks(sources), images
 
-    def _save_prompt(self, file_name: str, tag: str, view: str, description: str, sources: dict[str, list[str]],
+    def _save_prompt(self, file_name: str, tag: str, view: str, description: str, sources: list[dict],
                      images: list[str], prompt: str) -> None:
         save_prompt_metadata(self.image_dir, file_name, {
             **self._labels(tag, view), "sources": sources, "images": images, "description": description,
             "prompt": prompt})
 
-    def _image_paths(self, sources: dict[str, list[str]], images: list[str]) -> list[str]:
+    def _image_paths(self, sources: list[dict], images: list[str]) -> list[str]:
         """The paths of all images to attach, in the order of their numbers in the prompt: the sources come first."""
         for path in images:
             if not os.path.isfile(path):
                 raise FileNotFoundError(f"No image {path} to attach.")
-        return [self.reference(tag, view) for tag, view in self._attached(sources)] + images
-
-    def _attached(self, sources: dict[str, list[str]]) -> list[tuple[str, str]]:
-        """The tag and the view of each source to attach, in the order of their numbers in the prompt."""
-        return [(tag, view) for tag, views in sources.items() for view in views]
+        return self.reference_paths(sources) + images
 
     def _labels(self, tag: str, view: str) -> dict[str, str]:
         """What the metadata of any reference tells."""

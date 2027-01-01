@@ -117,17 +117,18 @@ def test_prompts_are_rebuilt_from_an_edited_description(jane, tmp_path):
     assert metadata(directory)["jane_red dress_front.png"]["prompt"] == prompt
 
     for view, build in (("back", jane.back_ref_prompt), ("left", lambda tag: jane.side_ref_prompt(tag, "left"))):
-        assert "ponytail" in jane.derived_ref_prompt("red dress", view, "hair in ponytail", {"red dress": []})
+        assert "ponytail" in jane.derived_ref_prompt("red dress", view, "hair in ponytail",
+                                                     {"tag": "red dress", "views": ["front"]})
         edit_description(directory, f"jane_red dress_{view}.png", "hair in a bun")
         prompt = build("red dress")
         assert "hair in a bun. " in prompt and "ponytail" not in prompt
     assert "bun" not in jane.back_ref_prompt("red dress", "")  # an empty one drops the saved one
 
-    jane.front_ref_prompt("cafe", "in a cafe", sources={"red dress": ["shoes"]})
+    jane.front_ref_prompt("cafe", "in a cafe", sources={"tag": "red dress", "views": ["front"], "retain": ["shoes"]})
     edit_description(directory, "jane_cafe_front.png", "in a bar")
     for prompt in (jane.front_ref_prompt("cafe"), jane.derived_ref_prompt("cafe", "front")):  # the sources are kept
         assert "as in the attached photo in a bar. The face, body proportions and shoes should" in prompt
-    assert jane.front_ref_prompt("cafe", sources={}).startswith("Full-length photo: in a bar. Standing")
+    assert jane.front_ref_prompt("cafe", sources=[]).startswith("Full-length photo: in a bar. Standing")
 
 
 def test_scene_is_rebuilt_from_an_edited_description(jane, tmp_path):
@@ -157,7 +158,8 @@ def test_aspect_ratio_of_a_character(jane, calls):
 
 
 def test_new_look_from_one_source(jane, calls):
-    jane.front_ref_prompt("white dress", "woman in a white dress", sources={"red dress": ["hair", "shoes"]})
+    jane.front_ref_prompt("white dress", "woman in a white dress",
+                          sources={"tag": "red dress", "views": ["front"], "retain": ["hair", "shoes"]})
     jane.generate_ref("white dress", "front")
     assert names(calls[1]["images"]) == ["jane_red dress_front.png"]
     assert ("The face, body proportions, hair and shoes should look exactly the same as in the attached photo."
@@ -167,14 +169,16 @@ def test_new_look_from_one_source(jane, calls):
 @pytest.mark.parametrize("gender, person", [("female", "woman"), ("male", "man"), ("robot", "robot character")])
 def test_derived_look_names_the_person(jane, gender, person):
     jane.gender = gender
-    prompt = jane.front_ref_prompt("cafe", "sitting in a cafe", sources={"red dress": []})
+    prompt = jane.front_ref_prompt("cafe", "sitting in a cafe", sources={"tag": "red dress", "views": ["front"]})
     assert prompt.startswith(f"Full-length photo: The same {person} as in the attached photo sitting in a cafe. ")
 
 
 def test_new_look_from_several_sources(jane, calls):
-    jane.front_ref_prompt("white dress", "wearing a white dress", sources={"red dress": []})
+    jane.front_ref_prompt("white dress", "wearing a white dress", sources={"tag": "red dress", "views": ["front"]})
     accept(jane.generate_ref("white dress", "front"))
-    jane.front_ref_prompt("cafe", "in a cafe", sources={"white dress": ["hairstyle"], "red dress": ["clothing"]})
+    jane.front_ref_prompt("cafe", "in a cafe",
+                          sources=[{"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]},
+                                   {"tag": "red dress", "views": ["front"], "retain": ["clothing"]}])
     jane.generate_ref("cafe", "front")
     assert calls[2]["prompt"].startswith("Full-length photo: The same woman as in the attached photos in a cafe. ")
     assert names(calls[2]["images"]) == ["jane_white dress_front.png", "jane_red dress_front.png"]
@@ -182,8 +186,47 @@ def test_new_look_from_several_sources(jane, calls):
             "The clothing should look exactly the same as in attached photo 2." in calls[2]["prompt"])
 
 
+def test_back_from_the_back_of_another_look(jane, calls, tmp_path):
+    (tmp_path / "jane" / "jane_red dress_back.png").touch()
+    back = {"tag": "red dress", "views": ["back"]}
+    prompt = jane.derived_ref_prompt("cafe", "back", "in a black coat", sources=back)
+    assert prompt.startswith("Full-length photo: The same woman as in the attached photo in a black coat. The body "
+                             "proportions should look exactly the same as in the attached photo. Standing straight with "
+                             "the back to the camera")
+    assert "face" not in prompt  # the attached photo does not show it
+    jane.generate_ref("cafe", "back")
+    assert names(calls[-1]["images"]) == ["jane_red dress_back.png"]
+    assert metadata(tmp_path / "jane")["jane_cafe_back.png"]["sources"] == [{**back, "retain": []}]
+
+
+def test_several_views_of_a_source(jane, calls, tmp_path):
+    for file_name in ("red dress_back", "white dress_front"):
+        (tmp_path / "jane" / f"jane_{file_name}.png").touch()
+    red = {"tag": "red dress", "views": ["front", "back"]}
+    prompt = jane.derived_ref_prompt("cafe", "left", sources=[red, {"tag": "white dress", "views": ["front"],
+                                                                    "retain": ["hairstyle"]}])
+    assert ("The face and body proportions should look exactly the same as in attached photos 1 and 2. "
+            "The hairstyle should look exactly the same as in attached photo 3." in prompt)
+    jane.generate_ref("cafe", "left")
+    assert names(calls[-1]["images"]) == ["jane_red dress_front.png", "jane_red dress_back.png",
+                                          "jane_white dress_front.png"]
+    prompt = jane.derived_ref_prompt("red dress", "left", sources=red)
+    assert "left side view of the same female character as in the attached front and back view photos. Body" in prompt
+
+
+@pytest.mark.parametrize("sources", [{"red dress": ["clothing"]}, {"tag": "red dress"}, {"views": []}, ["front"],
+                                     {"views": "front"}, {"views": ["front"], "retain": "hair"}])
+def test_not_a_look(jane, tmp_path, sources):
+    with pytest.raises(ValueError, match="Not a look of Jane"):
+        jane.derived_ref_prompt("cafe", "front", sources=sources)
+    with pytest.raises(ValueError, match="Not a look of Jane"):
+        SceneClient(str(tmp_path / "scenes")).scene_prompt({jane: sources}, "cafe", "in a cafe")
+    assert list(metadata(tmp_path / "jane")) == ["jane_red dress_front.png"]
+
+
 def test_new_look_without_description(jane, calls, tmp_path):
-    prompt = jane.derived_ref_prompt("copy", "front", sources={"red dress": ["clothing"]})
+    prompt = jane.derived_ref_prompt("copy", "front",
+                                     sources={"tag": "red dress", "views": ["front"], "retain": ["clothing"]})
     assert prompt.startswith("Full-length photo: The same woman as in the attached photo. "
                              "The face, body proportions and clothing should look exactly")
     assert metadata(tmp_path / "jane")["jane_copy_front.png"]["description"] == ""
@@ -191,7 +234,7 @@ def test_new_look_without_description(jane, calls, tmp_path):
     assert calls[1]["prompt"] == prompt
 
 
-@pytest.mark.parametrize("sources", [None, {}])
+@pytest.mark.parametrize("sources", [None, []])
 def test_mandatory_description_and_sources(jane, tmp_path, sources):
     with pytest.raises(ValueError, match="sources"):
         jane.derived_ref_prompt("cafe", "front", "in a cafe", sources=sources)
@@ -202,12 +245,15 @@ def test_mandatory_description_and_sources(jane, tmp_path, sources):
 
 def test_second_source_needs_something_to_retain(jane):
     with pytest.raises(ValueError, match="white dress"):
-        jane.front_ref_prompt("cafe", "woman in a cafe", sources={"red dress": [], "white dress": []})
+        jane.front_ref_prompt("cafe", "woman in a cafe",
+                              sources=[{"tag": "red dress", "views": ["front"]},
+                                       {"tag": "white dress", "views": ["front"]}])
 
 
 def test_missing_source_saves_nothing(jane, tmp_path):
     with pytest.raises(FileNotFoundError, match="jane_white dress_front.png"):
-        jane.front_ref_prompt("cafe", "woman in a cafe", sources={"white dress": ["hairstyle"]})
+        jane.front_ref_prompt("cafe", "woman in a cafe",
+                              sources={"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]})
     assert list(metadata(tmp_path / "jane")) == ["jane_red dress_front.png"]
 
 
@@ -283,7 +329,7 @@ def test_scene(jane, calls, tmp_path):
     assert "blonde" not in prompt and "man in a suit" not in prompt  # the images show the characters
     assert "makeup" not in prompt  # naming what a character does not have may make the model draw it
     saved = metadata(scenes)["night cafe.png"]
-    assert saved["characters"]["Bob"] == {"tag": "suit", "views": ["front"]}
+    assert saved["characters"]["Bob"] == [{"tag": "suit", "views": ["front"], "retain": []}]
     assert (saved["aspect_ratio"], saved["generated_as"]) == ("16:9", "task-4.png")
 
 
@@ -387,7 +433,7 @@ def test_no_underscores_in_names(jane):
 
 def test_only_known_views(jane, tmp_path):
     for call in (lambda: jane.base_ref_prompt("red dress", "top", "a woman"), lambda: jane.reference("red dress", "top"),
-                 lambda: jane.derived_ref_prompt("red dress", "top", sources={"red dress": []}),
+                 lambda: jane.derived_ref_prompt("red dress", "top", sources={"tag": "red dress", "views": ["front"]}),
                  lambda: jane.add_ref(str(tmp_path / "jane" / "jane_red dress_front.png"), "red dress", "top")):
         with pytest.raises(ValueError, match="No view 'top'"):
             call()

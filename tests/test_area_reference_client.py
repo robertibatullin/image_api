@@ -27,7 +27,7 @@ def test_overview(farm):
 
 
 def test_overview_from_a_plan(farm):
-    prompt = farm.derived_ref_prompt(view="overview", sources={"": ["plan"]})
+    prompt = farm.derived_ref_prompt(view="overview", sources={"views": ["plan"]})
     assert "Image 1 is a drawn plan" in prompt and "obliquely down" in prompt
     assert_not_enclosed(prompt)
 
@@ -36,7 +36,7 @@ def test_overview_from_a_plan(farm):
     ("north", "SOUTH", "WEST", "EAST"), ("east", "WEST", "NORTH", "SOUTH"),
     ("south", "NORTH", "EAST", "WEST"), ("west", "EAST", "SOUTH", "NORTH")])
 def test_sides_from_the_overview(farm, view, behind, left, right):
-    prompt = farm.derived_ref_prompt("day", view, sources={"": ["overview"]})
+    prompt = farm.derived_ref_prompt("day", view, sources={"views": ["overview"]})
     assert "Image 1 is a model of the area" in prompt and "eye level" in prompt
     assert (f"stands at the {behind} side and looks across the area towards the side labelled {view.upper()}, with the "
             f"{left} side on the left and the {right} side on the right") in prompt
@@ -44,5 +44,5 @@ def test_sides_from_the_overview(farm, view, behind, left, right):
 
 
 def test_any_other_view(farm):
-    prompt = farm.derived_ref_prompt(view="from the gate", sources={"": ["overview"]})
+    prompt = farm.derived_ref_prompt(view="from the gate", sources={"views": ["overview"]})
     assert "Image 1 is a model of the area" in prompt and "The camera stands" not in prompt

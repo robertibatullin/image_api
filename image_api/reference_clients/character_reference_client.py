@@ -19,8 +19,13 @@ Usage
 
     # The same woman in another look, made from one or several of her looks:
     jane.front_ref_prompt(tag="cafe", description="sitting at a cafe table",
-                          sources={"red dress": ["clothing", "shoes"], "white dress": ["hairstyle"]})
+                          sources=[{"tag": "red dress", "views": ["front"], "retain": ["clothing", "shoes"]},
+                                   {"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]}])
     jane.generate_ref("cafe", "front")
+
+    # Her back in this look, made from the back view of another one:
+    jane.derived_ref_prompt("cafe", "back", "wearing a black coat", sources={"tag": "red dress", "views": ["back"]})
+    jane.generate_ref("cafe", "back")
 
     # A real photo, or any other image made elsewhere, as a reference:
     jane.add_ref("./photos/IMG_1234.jpg", tag="beach", view="front")  # saved as jane_beach_front.png
@@ -78,9 +83,13 @@ PHOTO_STYLE = ("Shot on a full-frame digital camera, uniform lighting, sharp foc
 class CharacterReferenceClient(ReferenceClientBase):
     """Makes the reference images of one character.
 
-    The views are those of ``POSES``.  ``sources`` tell what to retain from the front views of other looks:
-    ``{"red dress": ["clothing"], "white dress": ["hairstyle"]}``.  The face and the body proportions are always
-    retained from the first one, its list may be empty.
+    The views are those of ``POSES``.  ``sources`` tell what to retain from each look::
+
+        [{"tag": "red dress", "views": ["front"], "retain": ["clothing"]},
+         {"tag": "white dress", "views": ["front"], "retain": ["hairstyle"]}]
+
+    The face and the body proportions are always retained from the first one, whose ``retain`` may be left out.  The
+    face is not mentioned if only the back view of that look is attached.
 
     Args:
         gender: ``female``, ``male``..., as the prompts should call it.  Keyword-only.
@@ -88,12 +97,14 @@ class CharacterReferenceClient(ReferenceClientBase):
     The other arguments are those of ``ReferenceClientBase``, in the same order.
     """
 
+    can_retain = True
+
     def __init__(self, name: str, image_dir: str, postimage_gallery: str, resolution: str = "1k", *, gender: str):
         super().__init__(name, image_dir, postimage_gallery, resolution)
         self.gender = gender
 
     def front_ref_prompt(self, tag: str, description: str | None = None,
-                         sources: dict[str, list[str]] | None = None) -> str:
+                         sources: dict | list[dict] | None = None) -> str:
         """Build and save the prompt for the front view of a look, which its other views are made from.
 
         For a look that the sources show completely, call ``derived_ref_prompt`` without a description.
@@ -103,14 +114,14 @@ class CharacterReferenceClient(ReferenceClientBase):
             description: Without ``sources``, the character in this look.  With them, only what the attached images
                          don't show, worded to follow "The same woman as in the attached photo", e.g.
                          ``wearing a white dress``.  If None, taken from the metadata.
-            sources:     The looks to make this one from, if any.  If None, taken from the metadata; ``{}`` for none.
+            sources:     The looks to make this one from, if any.  If None, taken from the metadata; ``[]`` for none.
 
         Returns:
             The prompt.
 
         Raises:
             ValueError: If there is no description, or a source other than the first has nothing to retain.
-            FileNotFoundError: If a source has no front view.
+            FileNotFoundError: If a source does not exist.
         """
         return self.base_ref_prompt(tag, "front", description, sources)
 
@@ -127,7 +138,7 @@ class CharacterReferenceClient(ReferenceClientBase):
         Raises:
             FileNotFoundError: If ``tag`` has no front view.
         """
-        return self.derived_ref_prompt(tag, "back", description, {tag: []})
+        return self.derived_ref_prompt(tag, "back", description, {"tag": tag, "views": ["front"]})
 
     def side_ref_prompt(self, tag: str, view: str = "side", description: str | None = None) -> str:
         """Build and save the prompt for a side view of the look ``tag``, like ``back_ref_prompt``.
@@ -142,42 +153,56 @@ class CharacterReferenceClient(ReferenceClientBase):
         """
         if view not in SIDE_VIEWS:
             raise ValueError(f"No side view '{view}': it can be {', '.join(SIDE_VIEWS)}.")
-        return self.derived_ref_prompt(tag, view, description, {tag: []})
+        return self.derived_ref_prompt(tag, view, description, {"tag": tag, "views": ["front"]})
 
     def generate_ref(self, tag: str = "", view: str = "", aspect_ratio: str | None = REFERENCE_ASPECT_RATIO,
                      model: str | None = None) -> Image.Image:
         """Generate a view like ``ReferenceClientBase.generate_ref``, by default with ``REFERENCE_ASPECT_RATIO``."""
         return super().generate_ref(tag, view, aspect_ratio, model)
 
-    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
+    def retained(self, looks: list[dict]) -> list[list[str]]:
+        """What to retain from each look, as ``looks`` returns them.
+
+        Raises:
+            ValueError: If a look other than the first has nothing to retain.
+        """
+        first, *others = looks
+        for look in others:
+            if not look["retain"]:
+                raise ValueError(f"Nothing to retain from '{look['tag']}' of {self.name}: name it or leave it out.")
+        face = [] if set(first["views"]) == {"back"} else ["face"]  # a back view does not show it
+        return [[*face, "body proportions", *first["retain"]], *(look["retain"] for look in others)]
+
+    def _build_prompt(self, tag: str, view: str, description: str, sources: list[dict]) -> str:
         if not sources:
             prompt = f"Full-length photo: {description}. "
-        elif view != "front" and list(sources) == [tag]:
-            side = f"{view} side" if view in ("left", "right") else view
-            prompt = (f"Full-length photo: {side} view of the same {self.gender} character as in the attached front "
-                      "view photo. Body proportions, hair, clothing and everything else should be consistent with it. ")
+        elif (len(sources) == 1 and sources[0]["tag"] == tag and view not in sources[0]["views"]
+              and not sources[0]["retain"]):  # another view of the same look
+            names = {"left": "left side", "right": "right side"}
+            views = [names.get(source_view, source_view) for source_view in sources[0]["views"]]
+            prompt = (f"Full-length photo: {names.get(view, view)} view of the same {self.gender} character as in the "
+                      f"attached {join(views)} view {'photo' if len(views) == 1 else 'photos'}. Body "
+                      "proportions, hair, clothing and everything else should be consistent with it. ")
             if description:
                 prompt += f"{description}. "
         else:
             prompt = self._new_look(description, sources)
         return f"{prompt}{POSES[view]} {PHOTO_STYLE}"
 
-    def _new_look(self, description: str, sources: dict[str, list[str]]) -> str:
+    def _new_look(self, description: str, sources: list[dict]) -> str:
         person = {"female": "woman", "male": "man"}.get(self.gender, f"{self.gender} character")
-        photos = "photo" if len(sources) == 1 else "photos"
+        attached = sum(len(look["views"]) for look in sources)
+        photos = "photo" if attached == 1 else "photos"
         prompt = f"Full-length photo: The same {person} as in the attached {photos}"
         prompt += f" {description}. " if description else ". "
-        for number, (source_tag, retain) in enumerate(sources.items(), start=1):
-            if number == 1:
-                retain = ["face", "body proportions", *retain]
-            elif not retain:
-                raise ValueError(f"Nothing to retain from '{source_tag}': name it or leave the source out.")
-            photo = "the attached photo" if len(sources) == 1 else f"attached photo {number}"
+        number = 0
+        for look, retain in zip(sources, self.retained(sources)):
+            numbers = [str(number + i) for i in range(1, len(look["views"]) + 1)]
+            number += len(numbers)
+            photo = ("the attached photo" if attached == 1
+                     else f"attached {'photo' if len(numbers) == 1 else 'photos'} {join(numbers)}")
             prompt += f"The {join(retain)} should look exactly the same as in {photo}. "
         return prompt
-
-    def _attached(self, sources: dict[str, list[str]]) -> list[tuple[str, str]]:
-        return [(tag, "front") for tag in sources]
 
     def _labels(self, tag: str, view: str) -> dict[str, str]:
         return {**super()._labels(tag, view), "gender": self.gender}

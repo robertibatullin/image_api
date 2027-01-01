@@ -9,11 +9,11 @@ Usage
     car = ObjectReferenceClient(name="Jane's car", image_dir="./car", postimage_gallery="story_of_jane")
     car.base_ref_prompt(view="front", description="red 1940s convertible, seen from the front")
     accept(car.generate_ref(view="front", aspect_ratio="4:3"))  # jane's car_front.png
-    car.derived_ref_prompt(view="back", description="a spare wheel on the boot", sources={"": ["front"]})
+    car.derived_ref_prompt(view="back", description="a spare wheel on the boot", sources={"views": ["front"]})
     accept(car.generate_ref(view="back", aspect_ratio="4:3"))
 
     # The same view in another state:
-    car.derived_ref_prompt("after the crash", "front", "the left headlight is broken", sources={"": ["front"]})
+    car.derived_ref_prompt("after the crash", "front", "the left headlight is broken", sources={"views": ["front"]})
     accept(car.generate_ref("after the crash", "front", aspect_ratio="4:3"))  # jane's car_after the crash_front.png
 
     # A real photo, or any other image made elsewhere, as a reference:
@@ -41,8 +41,8 @@ class ObjectReferenceClient(ReferenceClientBase):
     The arguments are those of ``ReferenceClientBase``.
     """
 
-    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
-        attached = self._attached(sources)
+    def _build_prompt(self, tag: str, view: str, description: str, sources: list[dict]) -> str:
+        attached = [(look["tag"], source_view) for look in sources for source_view in look["views"]]
         if not attached:
             return f"Photo: {description}. {PHOTO_STYLE}"
         photos = "photo" if len(attached) == 1 else "photos"

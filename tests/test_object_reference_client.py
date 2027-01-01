@@ -69,7 +69,8 @@ def test_view_from_description(kitchen, calls):
 
 
 def test_view_from_own_photo(kitchen, calls):
-    prompt = kitchen.derived_ref_prompt("", "from the window", "a cupboard next to the door", {"": ["from the door"]})
+    prompt = kitchen.derived_ref_prompt("", "from the window", "a cupboard next to the door",
+                                        {"views": ["from the door"]})
     assert prompt.startswith("Photo: another view of kitchen shown in the attached photo: from the window. "
                              "A cupboard next to the door. Apart from that, shapes")
     kitchen.generate_ref("", "from the window", "4:3")
@@ -80,14 +81,16 @@ def test_errors_save_nothing(kitchen, tmp_path):
     with pytest.raises(ValueError, match="Describe kitchen"):
         kitchen.base_ref_prompt(view="top")
     with pytest.raises(ValueError, match="sources of kitchen"):
-        kitchen.derived_ref_prompt(view="top", sources={"": []})
+        kitchen.derived_ref_prompt(view="top", sources=[])
+    with pytest.raises(ValueError, match="only for characters"):
+        kitchen.derived_ref_prompt(view="top", sources={"views": ["from the door"], "retain": ["table"]})
     with pytest.raises(FileNotFoundError, match="kitchen_from the window.png"):
-        kitchen.derived_ref_prompt(view="top", sources={"": ["from the window"]})
+        kitchen.derived_ref_prompt(view="top", sources={"views": ["from the window"]})
     assert not (tmp_path / "kitchen" / "metadata.json").exists()
 
 
 def test_scene_with_objects(kitchen, characters, scenes, calls):
-    objects = {kitchen: ["from the door"]}
+    objects = {kitchen: {"views": ["from the door"]}}
     prompt = scenes.scene_prompt(characters, "breakfast", "Jane drinks coffee", objects=objects)
     assert "image 1 (front). Kitchen is shown in the attached image 2 (from the door). Jane drinks" in prompt
     assert "Take only the character from the attached image 1, not" in prompt
@@ -99,7 +102,7 @@ def test_scene_with_objects(kitchen, characters, scenes, calls):
 
 
 def test_saved_objects_are_not_dropped_silently(kitchen, characters, scenes):
-    scenes.scene_prompt(characters, "breakfast", "Jane has breakfast", objects={kitchen: ["from the door"]})
+    scenes.scene_prompt(characters, "breakfast", "Jane has breakfast", objects={kitchen: {"views": ["from the door"]}})
     with pytest.raises(KeyError, match="kitchen"):
         scenes.generate_scene(characters, "breakfast", "16:9")
     with pytest.raises(ValueError, match="kitchen"):
@@ -118,7 +121,7 @@ def test_scene_saved_before_objects_existed(characters, scenes, calls, tmp_path)
 
 
 def test_scene_without_characters(kitchen, scenes, calls):
-    objects = {kitchen: ["from the door"]}
+    objects = {kitchen: {"views": ["from the door"]}}
     prompt = scenes.scene_prompt({}, "empty", "the kitchen at night", objects=objects)
     assert "character" not in prompt
     scenes.generate_scene({}, "empty", "16:9", objects=objects)
@@ -130,7 +133,7 @@ def test_scene_without_characters(kitchen, scenes, calls):
 def test_scene_with_a_room_and_an_object(kitchen, characters, scenes, calls, tmp_path):
     room = RoomReferenceClient("living room", str(tmp_path / "room"), "room-gallery")
     Image.new("RGB", (1, 1)).save(tmp_path / "room" / "living room_night_north.png")
-    objects = {room: {"tag": "night", "views": ["north"]}, kitchen: ["from the door"]}
+    objects = {room: {"tag": "night", "views": ["north"]}, kitchen: {"views": ["from the door"]}}
     prompt = scenes.scene_prompt(characters, "evening", "Jane reads", objects=objects)
     assert ("Living room is shown in the attached image 2 (night, north). "
             "Kitchen is shown in the attached image 3 (from the door).") in prompt
@@ -142,6 +145,16 @@ def test_scene_with_a_room_and_an_object(kitchen, characters, scenes, calls, tmp
         scenes.scene_prompt(characters, "morning", "Jane reads", objects={room: {"tag": "day", "views": ["north"]}})
 
 
+def test_scene_with_several_looks_of_an_object(kitchen, characters, scenes, calls):
+    Image.new("RGB", (1, 1)).save(os.path.join(kitchen.image_dir, "kitchen_night_top.png"))
+    objects = {kitchen: [{"views": ["from the door"]}, {"tag": "night", "views": ["top"]}]}
+    prompt = scenes.scene_prompt(characters, "night", "Jane drinks", objects=objects)
+    assert "Kitchen is shown in the attached image 2 (from the door) and image 3 (night, top)." in prompt
+    scenes.generate_scene(characters, "night", "16:9", objects=objects)
+    assert calls[-1]["images"][1:] == ["https://kitchen-gallery/kitchen_from the door.jpg",
+                                       "https://kitchen-gallery/kitchen_night_top.png"]
+
+
 def test_tag_and_view_are_optional(kitchen, characters, scenes, calls, tmp_path):
     mug = ObjectReferenceClient("mug", str(tmp_path / "mug"), "mug-gallery")
     mug.base_ref_prompt(description="a white mug")
@@ -149,12 +162,12 @@ def test_tag_and_view_are_optional(kitchen, characters, scenes, calls, tmp_path)
     assert os.path.basename(mug.reference()) == "mug.png"
     saved = json.loads((tmp_path / "mug" / "metadata.json").read_text(encoding="utf-8"))["mug.png"]
     assert (saved["name"], saved["tag"], saved["view"]) == ("mug", "", "")
-    prompt = mug.derived_ref_prompt("broken", sources={"": [""]})
+    prompt = mug.derived_ref_prompt("broken", sources={"views": [""]})
     assert prompt.startswith("Photo: mug shown in the attached photo: broken. Apart")
-    prompt = scenes.scene_prompt(characters, "coffee", "Jane drinks", objects={mug: [""]})
+    prompt = scenes.scene_prompt(characters, "coffee", "Jane drinks", objects={mug: {"views": [""]}})
     assert "Mug is shown in the attached image 2. Jane" in prompt
 
 
 def test_same_view_with_another_tag(kitchen):
-    prompt = kitchen.derived_ref_prompt("after the fire", "from the door", sources={"": ["from the door"]})
+    prompt = kitchen.derived_ref_prompt("after the fire", "from the door", sources={"views": ["from the door"]})
     assert prompt.startswith("Photo: kitchen shown in the attached photo: after the fire, from the door. ")

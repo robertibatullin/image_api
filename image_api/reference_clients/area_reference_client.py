@@ -15,10 +15,10 @@ Usage
 
     # Or made from a drawn plan, with its north at the top:
     farm.add_ref("./drawings/plan.jpg", view="plan")  # saved as farm_plan.png
-    farm.derived_ref_prompt("", "overview", "wooden buildings, dry grass", sources={"": ["plan"]})
+    farm.derived_ref_prompt("", "overview", "wooden buildings, dry grass", sources={"views": ["plan"]})
 
     # A photo made from the overview, looking from the south side to the north:
-    farm.derived_ref_prompt("day", "north", sources={"": ["overview"]})
+    farm.derived_ref_prompt("day", "north", sources={"views": ["overview"]})
     accept(farm.generate_ref("day", "north", aspect_ratio="16:9"))
 
 Everything works as for a room, see ``room_reference_client``, but there are no walls: with an overview among the

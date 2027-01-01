@@ -13,15 +13,15 @@ Usage
     accept(room.generate_ref("", "overview", aspect_ratio="1:1"))  # living room_overview.png
 
     # A photo made from it, looking at the north wall:
-    room.derived_ref_prompt("day", "north", sources={"": ["overview"]})
+    room.derived_ref_prompt("day", "north", sources={"views": ["overview"]})
     accept(room.generate_ref("day", "north", aspect_ratio="16:9"))
 
     # Another one, which should also look like the first:
-    room.derived_ref_prompt("day", "east", sources={"": ["overview"], "day": ["north"]})
+    room.derived_ref_prompt("day", "east", sources=[{"views": ["overview"]}, {"tag": "day", "views": ["north"]}])
     accept(room.generate_ref("day", "east", aspect_ratio="16:9"))
 
     # The same view, changed: the tag and the description tell how.
-    room.derived_ref_prompt("night", "north", "the lamps are lit", sources={"day": ["north"]})
+    room.derived_ref_prompt("night", "north", "the lamps are lit", sources={"tag": "day", "views": ["north"]})
     accept(room.generate_ref("night", "north", aspect_ratio="16:9"))
 
     # A real photo, or any other image made elsewhere, as a reference:
@@ -33,7 +33,7 @@ Usage
 
     # An overview made from a drawn plan, with its north at the top, instead of a description of the layout:
     room.add_ref("./drawings/plan.jpg", view="plan")  # saved as living room_plan.png
-    room.derived_ref_prompt("", "overview", "1940s furniture, wooden floor", sources={"": ["plan"]})
+    room.derived_ref_prompt("", "overview", "1940s furniture, wooden floor", sources={"views": ["plan"]})
 
 The tag tells the time or any other state of the room, and may be left out.  An overview only shows the layout: a tag
 given to it is used in its file name but not in the prompts, so describe the changes in ``description``.
@@ -82,8 +82,8 @@ class RoomReferenceClient(ReferenceClientBase):
 
     overview_style = OVERVIEW_STYLE
 
-    def _build_prompt(self, tag: str, view: str, description: str, sources: dict[str, list[str]]) -> str:
-        attached = self._attached(sources)
+    def _build_prompt(self, tag: str, view: str, description: str, sources: list[dict]) -> str:
+        attached = [(look["tag"], source_view) for look in sources for source_view in look["views"]]
         kind, style = ("3D render", self.overview_style) if view == OVERVIEW else ("Photo", PHOTO_STYLE)
         if not attached:
             if view == OVERVIEW:  # the camera first: after a long description the model neglects it

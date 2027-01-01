@@ -42,7 +42,7 @@ def test_added_ref_is_a_source_and_goes_to_scenes(tmp_path, photo):
     jane = CharacterReferenceClient("Jane", str(tmp_path / "jane"), "gallery", gender="female")
     jane.add_ref(photo, "beach", "front")
     assert "attached front view" in jane.back_ref_prompt("beach")
-    assert "in a cafe" in jane.front_ref_prompt("cafe", "in a cafe", sources={"beach": []})
+    assert "in a cafe" in jane.front_ref_prompt("cafe", "in a cafe", sources={"tag": "beach", "views": ["front"]})
     scenes = SceneClient(str(tmp_path / "scenes"))
     assert "image 1 (front)" in scenes.scene_prompt({jane: {"tag": "beach", "views": ["front"]}}, "sea", "Jane swims")
 
